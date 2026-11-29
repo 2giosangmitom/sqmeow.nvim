@@ -114,8 +114,10 @@ T['disconnects an opened database node without closing its parent cluster'] = fu
     },
   })
   drawer.on_nodes({ conn_id = 2, path = {}, nodes = { { kind = 'schema', name = 'public' } } })
+  node = { kind = 'database', name = 'app', conn_id = 1, path = { 'app' }, expandable = true }
+  drawer.actions.toggle()
+  eq(drawer.is_expanded(1, { 'app' }), true)
   rendered = 0
-  node = { kind = 'database', name = 'app', conn_id = 1, path = { 'app' } }
 
   drawer.actions.disconnect()
 
