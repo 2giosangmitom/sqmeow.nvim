@@ -69,7 +69,20 @@ local in_flight = false
 ---@type table[]
 local buffered_events = {}
 
---- Split `sql` into statements while respecting quotes, dollar-quotes, and comments.
+local function is_escape_quote(sql, quote_pos)
+  if quote_pos <= 1 then
+    return false
+  end
+  local prev = sql:sub(quote_pos - 1, quote_pos - 1)
+  if prev ~= 'e' and prev ~= 'E' then
+    return false
+  end
+  local prev2 = quote_pos > 2 and sql:sub(quote_pos - 2, quote_pos - 2) or ''
+  return prev2 == '' or not prev2:match('[%w_]')
+end
+
+--- Split `sql` into statements while respecting quotes, escape strings, dollar-quotes, and comments.
+--- Skips comment-only fragments so trailing comments do not look like extra statements.
 --- Each entry records `{ text, start_line, end_line }` with 1-based line numbers.
 ---@param sql string
 ---@return { text: string, start_line: integer, end_line: integer }[]
@@ -80,17 +93,19 @@ local function split_statements(sql)
   local line = 1
   local stmt_start = 1
   local stmt_start_line = 1
+  local has_code = false
 
   local function flush(end_pos, end_line)
     local raw = sql:sub(stmt_start, end_pos)
     local trimmed = vim.trim(raw)
-    if trimmed ~= '' then
+    if has_code and trimmed ~= '' then
       table.insert(stmts, {
         text = trimmed,
         start_line = stmt_start_line,
         end_line = end_line,
       })
     end
+    has_code = false
   end
 
   while i <= len do
@@ -99,6 +114,8 @@ local function split_statements(sql)
 
     if ch == '\n' then
       line = line + 1
+      i = i + 1
+    elseif ch == ' ' or ch == '\t' or ch == '\r' then
       i = i + 1
     elseif two == '--' then
       local nl = sql:find('\n', i + 2, true)
@@ -119,11 +136,18 @@ local function split_statements(sql)
         i = len + 1
       end
     elseif ch == "'" or ch == '"' then
+      has_code = true
       local quote = ch
+      local escape_str = (quote == "'") and is_escape_quote(sql, i)
       i = i + 1
       while i <= len do
         local c = sql:sub(i, i)
-        if c == '\n' then
+        if escape_str and c == '\\' and i < len then
+          if sql:sub(i + 1, i + 1) == '\n' then
+            line = line + 1
+          end
+          i = i + 2
+        elseif c == '\n' then
           line = line + 1
           i = i + 1
         elseif c == quote then
@@ -138,6 +162,7 @@ local function split_statements(sql)
         end
       end
     elseif ch == '$' then
+      has_code = true
       local tag = sql:match('^%$[%w_]*%$', i)
       if tag then
         local close = sql:find(tag, i + #tag, true)
@@ -172,6 +197,7 @@ local function split_statements(sql)
       end
       i = stmt_start
     else
+      has_code = true
       i = i + 1
     end
   end
@@ -182,7 +208,8 @@ local function split_statements(sql)
   return stmts
 end
 
---- Strip comments and quoted literals so keyword checks ignore string/comment contents.
+--- Strip comments and quoted literals (including PostgreSQL `E'...'` escape strings)
+--- so keyword checks ignore string/comment contents.
 ---@param sql string
 ---@return string
 local function strip_comments_and_literals(sql)
@@ -202,11 +229,14 @@ local function strip_comments_and_literals(sql)
       i = close and (close + 2) or (len + 1)
     elseif ch == "'" or ch == '"' then
       local quote = ch
+      local escape_str = (quote == "'") and is_escape_quote(sql, i)
       table.insert(out, ' ')
       i = i + 1
       while i <= len do
         local c = sql:sub(i, i)
-        if c == quote then
+        if escape_str and c == '\\' and i < len then
+          i = i + 2
+        elseif c == quote then
           if sql:sub(i + 1, i + 1) == quote then
             i = i + 2
           else
@@ -260,8 +290,39 @@ local MUTATING_KEYWORDS = {
   REVOKE = true,
 }
 
+--- Whether a cleaned uppercase SQL string contains a top-level `INTO` keyword
+--- (e.g. `SELECT * INTO copy FROM orders` or `WITH c AS (...) SELECT * INTO copy FROM c`).
+---@param clean string
+---@return boolean
+local function has_top_level_into(clean)
+  local depth = 0
+  local i = 1
+  local len = #clean
+  while i <= len do
+    local ch = clean:sub(i, i)
+    if ch == '(' then
+      depth = depth + 1
+      i = i + 1
+    elseif ch == ')' then
+      if depth > 0 then
+        depth = depth - 1
+      end
+      i = i + 1
+    elseif ch:match('[%a_]') then
+      local s, e = clean:find('^[%a_][%w_]*', i)
+      if depth == 0 and clean:sub(s, e) == 'INTO' then
+        return true
+      end
+      i = e + 1
+    else
+      i = i + 1
+    end
+  end
+  return false
+end
+
 --- Whether a SQL statement is read-only and safe to execute with `EXPLAIN ANALYZE`.
---- Rejects data-modifying CTEs (e.g. `WITH d AS (DELETE ...) SELECT * FROM d`).
+--- Rejects data-modifying CTEs and `SELECT INTO` (both direct and after `WITH`).
 ---@param sql string
 ---@return boolean
 function M.is_read_only(sql)
@@ -271,6 +332,9 @@ function M.is_read_only(sql)
     or clean:match('^TABLE%f[%W]') ~= nil
     or clean:match('^VALUES%f[%W]') ~= nil
   if not is_read_head then
+    return false
+  end
+  if has_top_level_into(clean) then
     return false
   end
   if clean:match('^WITH%f[%W]') ~= nil then

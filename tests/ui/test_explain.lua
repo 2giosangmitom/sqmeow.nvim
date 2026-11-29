@@ -81,6 +81,17 @@ T['detects read-only statements and rejects data-modifying CTEs'] = function()
   eq(explain.is_read_only("SELECT 'DELETE FROM orders'"), true)
   eq(explain.is_read_only('VALUES (1, 2)'), true)
   eq(explain.is_read_only('WITH d AS (DELETE FROM orders RETURNING id) SELECT * FROM d'), false)
+  eq(
+    explain.is_read_only(
+      "WITH s AS (SELECT E'\\'' AS v), d AS (DELETE FROM orders RETURNING id) SELECT * FROM d"
+    ),
+    false
+  )
+  eq(explain.is_read_only('SELECT * INTO orders_copy FROM orders'), false)
+  eq(
+    explain.is_read_only('WITH cte AS (SELECT 1) SELECT * INTO orders_copy FROM cte'),
+    false
+  )
   eq(explain.is_read_only('UPDATE orders SET status = 1'), false)
   eq(explain.is_read_only('DELETE FROM orders WHERE id = 1'), false)
   eq(explain.is_read_only('INSERT INTO orders VALUES (1)'), false)
@@ -109,6 +120,37 @@ T['builds dialect-specific EXPLAIN queries safely and rejects multi-statement in
   local multi, _, multi_err = explain.build_query('postgres', 'SELECT 1; DELETE FROM orders;')
   eq(multi, nil)
   eq(multi_err ~= nil, true)
+
+  -- Trailing line/block comments after semicolon are not a second statement
+  local trail_line, tl_analyze, tl_err = explain.build_query('postgres', 'SELECT 1; -- trailing note')
+  eq(tl_err, nil)
+  eq(tl_analyze, true)
+  eq(trail_line, 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1')
+
+  local trail_block, tb_analyze, tb_err =
+    explain.build_query('postgres', 'SELECT 1; /* block note */')
+  eq(tb_err, nil)
+  eq(tb_analyze, true)
+  eq(trail_block, 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1')
+
+  -- Escape strings with escaped quotes must not hide trailing statements or mutations
+  local esc_sql, esc_analyze, esc_err = explain.build_query(
+    'postgres',
+    "WITH s AS (SELECT E'\\'' AS v), d AS (DELETE FROM orders RETURNING id) SELECT * FROM d;"
+  )
+  eq(esc_err, nil)
+  eq(esc_analyze, false)
+  eq(
+    esc_sql,
+    "EXPLAIN (FORMAT JSON) WITH s AS (SELECT E'\\'' AS v), d AS (DELETE FROM orders RETURNING id) SELECT * FROM d"
+  )
+
+  -- SELECT INTO defaults to estimate-only unless opts.analyze is explicitly set
+  local into_sql, into_analyze, into_err =
+    explain.build_query('postgres', 'SELECT * INTO orders_copy FROM orders;')
+  eq(into_err, nil)
+  eq(into_analyze, false)
+  eq(into_sql, 'EXPLAIN (FORMAT JSON) SELECT * INTO orders_copy FROM orders')
 
   local crdb, _, crdb_err = explain.build_query('cockroachdb', 'SELECT 1')
   eq(crdb, nil)
