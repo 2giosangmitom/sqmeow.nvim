@@ -88,10 +88,7 @@ T['detects read-only statements and rejects data-modifying CTEs'] = function()
     false
   )
   eq(explain.is_read_only('SELECT * INTO orders_copy FROM orders'), false)
-  eq(
-    explain.is_read_only('WITH cte AS (SELECT 1) SELECT * INTO orders_copy FROM cte'),
-    false
-  )
+  eq(explain.is_read_only('WITH cte AS (SELECT 1) SELECT * INTO orders_copy FROM cte'), false)
   eq(explain.is_read_only('UPDATE orders SET status = 1'), false)
   eq(explain.is_read_only('DELETE FROM orders WHERE id = 1'), false)
   eq(explain.is_read_only('INSERT INTO orders VALUES (1)'), false)
@@ -122,7 +119,8 @@ T['builds dialect-specific EXPLAIN queries safely and rejects multi-statement in
   eq(multi_err ~= nil, true)
 
   -- Trailing line/block comments after semicolon are not a second statement
-  local trail_line, tl_analyze, tl_err = explain.build_query('postgres', 'SELECT 1; -- trailing note')
+  local trail_line, tl_analyze, tl_err =
+    explain.build_query('postgres', 'SELECT 1; -- trailing note')
   eq(tl_err, nil)
   eq(tl_analyze, true)
   eq(trail_line, 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1')
