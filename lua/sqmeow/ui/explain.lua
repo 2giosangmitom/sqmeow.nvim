@@ -310,10 +310,14 @@ local function has_top_level_into(clean)
       i = i + 1
     elseif ch:match('[%a_]') then
       local s, e = clean:find('^[%a_][%w_]*', i)
-      if depth == 0 and clean:sub(s, e) == 'INTO' then
-        return true
+      if s and e then
+        if depth == 0 and clean:sub(s, e) == 'INTO' then
+          return true
+        end
+        i = e + 1
+      else
+        i = i + 1
       end
-      i = e + 1
     else
       i = i + 1
     end
