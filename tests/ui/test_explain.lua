@@ -318,4 +318,38 @@ T['routes query.cancel() to an in-flight silent EXPLAIN and guards invalidate()'
   eq(explain.active_call_id(), nil)
 end
 
+T['keeps remaining EXPLAIN calls reachable by cancellation when a newer one completes'] = function()
+  local next_id = 300
+  local cancelled_id = nil
+
+  helpers.stub(rpc, 'request', function(method, args)
+    if method == 'execute' then
+      next_id = next_id + 1
+      return next_id, nil
+    elseif method == 'cancel' then
+      cancelled_id = args.call_id
+      return true, nil
+    elseif method == 'rows' then
+      return { rows = {} }, nil
+    end
+    return nil, nil
+  end)
+
+  local first = explain.run({ id = 1, name = 'pg_a', dialect = 'postgres' }, 'SELECT 1')
+  local second = explain.run({ id = 2, name = 'pg_b', dialect = 'postgres' }, 'SELECT 2')
+  eq(first, 301)
+  eq(second, 302)
+  eq(explain.active_call_id(), 302)
+
+  -- When the newer call finishes, active_call_id falls back to the still-pending first call
+  events.on_call({ call_id = 302, conn_id = 2, state = 'done', rows = 0 })
+  eq(explain.active_call_id(), 301)
+  eq(require('sqmeow.api.query').cancel(), true)
+  eq(cancelled_id, 301)
+
+  -- Clearing the last pending call sets active_call_id to nil
+  events.on_call({ call_id = 301, conn_id = 1, state = 'cancelled' })
+  eq(explain.active_call_id(), nil)
+end
+
 return T

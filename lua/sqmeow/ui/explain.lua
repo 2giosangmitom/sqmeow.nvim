@@ -44,6 +44,7 @@ local ns = vim.api.nvim_create_namespace('sqmeow.explain')
 ---@field sql string
 ---@field is_analyze boolean
 ---@field connection string
+---@field seq integer
 
 ---@type sqmeow.ExplainView|nil
 local view = nil
@@ -58,6 +59,26 @@ local silent_calls = {}
 --- Most recent active EXPLAIN call id, for cancellation via `api.query.cancel()`.
 ---@type integer|nil
 local active_call_id = nil
+
+--- Monotonic submission sequence for selecting the next active EXPLAIN call.
+local call_seq = 0
+
+--- Remove a finished EXPLAIN call and fall back to the most recent remaining pending call.
+---@param call_id integer
+local function finish_silent_call(call_id)
+  silent_calls[call_id] = nil
+  if active_call_id ~= call_id then
+    return
+  end
+  local best_id, best_seq = nil, -1
+  for id, entry in pairs(silent_calls) do
+    if entry.seq > best_seq then
+      best_id = id
+      best_seq = entry.seq
+    end
+  end
+  active_call_id = best_id
+end
 
 --- Monotonic counter bumped on engine restart/stop to drop queued `done` callbacks.
 local generation = 0
@@ -983,10 +1004,7 @@ function M.on_call(payload)
   end
 
   if payload.state == 'error' or payload.state == 'cancelled' then
-    silent_calls[call_id] = nil
-    if active_call_id == call_id then
-      active_call_id = nil
-    end
+    finish_silent_call(call_id)
     vim.schedule(function()
       notify('explain failed: ' .. tostring(payload.error or payload.state), vim.log.levels.ERROR)
     end)
@@ -994,10 +1012,7 @@ function M.on_call(payload)
   end
 
   if payload.state == 'done' then
-    silent_calls[call_id] = nil
-    if active_call_id == call_id then
-      active_call_id = nil
-    end
+    finish_silent_call(call_id)
     local gen = generation
     vim.schedule(function()
       if gen ~= generation then
@@ -1057,11 +1072,13 @@ function M.run(connection, sql, opts)
     sql = explain_sql,
   })
   if call_id then
+    call_seq = call_seq + 1
     active_call_id = call_id
     silent_calls[call_id] = {
       sql = M.strip_explain(sql),
       is_analyze = is_analyze,
       connection = connection.name or dialect,
+      seq = call_seq,
     }
   end
   in_flight = false
