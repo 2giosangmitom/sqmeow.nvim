@@ -277,7 +277,12 @@ function M.describe(summary, highlight)
     end
   end
   if summary.state == 'error' then
-    return (position and position .. '  ' or '') .. 'error: ' .. (summary.error or 'unknown')
+    -- The result buffer below shows the full error.
+    local message = vim.split(summary.error or 'unknown', '\n', { plain = true })[1]
+    if highlight then
+      message = message:gsub('%%', '%%%%')
+    end
+    return (position and position .. '  ' or '') .. 'error: ' .. message
   end
   if summary.state == 'cancelled' then
     return 'cancelled'
