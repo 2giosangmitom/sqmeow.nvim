@@ -908,6 +908,7 @@ drawer
  A         Add a connection
  a         Create a scratchpad
  e         Edit the connection, table schema or routine under the cursor
+ D         Disconnect the connection without deleting it
  d         Delete the connection or scratchpad, or empty the query log
  ?         Show these mappings
  q         Close the drawer

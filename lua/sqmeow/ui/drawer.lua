@@ -1421,6 +1421,48 @@ function M.actions.delete()
   end
 end
 
+--- Disconnect the connection under the cursor without deleting its saved entry.
+function M.actions.disconnect()
+  local node = M.current_node()
+  if not node then
+    return
+  end
+
+  local state = require('sqmeow.core.state')
+  local conn
+  if node.kind == 'database' then
+    conn = opened_database(node)
+  elseif node.conn_id then
+    conn = state.connections[node.conn_id]
+  end
+  if not conn then
+    return
+  end
+
+  -- Collected before anything is forgotten, so the drawer can drop what went with it.
+  local gone = { conn.id }
+  for _, child in ipairs(state.connection_list()) do
+    if child.parent == conn.id then
+      table.insert(gone, child.id)
+    end
+  end
+
+  if node.kind == 'database' then
+    expanded[node_key(node.conn_id, node.path)] = nil
+  elseif conn.parent and conn.database then
+    expanded[node_key(conn.parent, { conn.database })] = nil
+  end
+
+  require('sqmeow.api.connection').disconnect(conn.id)
+  for _, id in ipairs(gone) do
+    M.forget(id)
+  end
+  require('sqmeow.ui.result').update_winbar(state.call)
+  require('sqmeow.ui.editor').update_winbar()
+  utils.notify('disconnected from ' .. conn.name)
+  M.render()
+end
+
 --- Open the history section and put the cursor on it.
 function M.reveal_history()
   expanded[HISTORY] = true

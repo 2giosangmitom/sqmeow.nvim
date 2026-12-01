@@ -77,6 +77,11 @@ M.defaults = {
       desc = 'Edit the connection, table schema or routine under the cursor',
     },
     {
+      action = 'disconnect',
+      lhs = 'D',
+      desc = 'Disconnect the connection without deleting it',
+    },
+    {
       action = 'delete',
       lhs = 'd',
       desc = 'Delete the connection or scratchpad, or empty the query log',
