@@ -102,7 +102,8 @@ end
 
 --- Read configured sources without connecting.
 --- Returns entries in source order, dupes removed. Problems lists failures and
---- conflicts; usable entries stay. Project parsing may start the engine.
+--- conflicts; usable entries stay. New problems are also shown as a warning.
+--- Project parsing may start the engine.
 --- Templates resolve only on connect.
 ---@return sqmeow.ConnectionSpec[] connections
 ---@return string[] problems
