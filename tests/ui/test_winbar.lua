@@ -178,4 +178,22 @@ T['non-row statements render summary in result buffer when result winbar is disa
   eq(marks[1][4].hl_group, 'SqmeowSignAdded')
 end
 
+T['a multi-line error shows only its first line in the winbar'] = function()
+  local rwin = result.open()
+  state.call = {
+    call_id = 20,
+    conn_id = 1,
+    state = 'error',
+    error = 'ERROR: column "emial" does not exist\nHINT: Perhaps you meant to reference the column "c.email".',
+  }
+  eq(result.describe(state.call), 'error: ERROR: column "emial" does not exist')
+
+  state.call.error = 'ERROR: invalid input syntax for type integer: "50%"\nLINE 1: ...'
+  result.update_winbar(state.call)
+  local winbar = vim.wo[rwin].winbar
+  eq(winbar:find('\n', 1, true), nil)
+  eq(winbar:find('"50%%"', 1, true) ~= nil, true)
+  eq(winbar:find('LINE 1', 1, true), nil)
+end
+
 return T
