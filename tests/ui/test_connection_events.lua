@@ -22,12 +22,12 @@ local T = MiniTest.new_set({
   },
 })
 
-local function open(id, name)
+local function open(id, name, dialect)
   state.add_connection({
     id = id,
     name = name,
     url = 'sqlite::memory:',
-    dialect = 'sqlite',
+    dialect = dialect or 'sqlite',
     state = 'connected',
   })
 end
@@ -46,6 +46,15 @@ T['switching the active connection fires once per change'] = function()
   state.set_current(2)
   state.set_current(2)
   eq(events, { { connection = 'prod', dialect = 'sqlite' } })
+end
+
+T['the active connection reports its own dialect when names repeat'] = function()
+  open(1, 'dev')
+  open(2, 'dev', 'duckdb')
+  events = {}
+
+  state.set_current(2)
+  eq(events, { { connection = 'dev', dialect = 'duckdb' } })
 end
 
 T['closing the active connection moves on, then clears it'] = function()

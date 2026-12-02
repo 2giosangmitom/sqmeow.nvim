@@ -112,12 +112,12 @@ end
 
 ---@param buf integer|nil
 ---@param name string|nil
-local function changed(buf, name)
-  local connection = name and M.connection_by_name(name)
+---@param dialect string|nil
+local function changed(buf, name, dialect)
   vim.api.nvim_exec_autocmds('User', {
     pattern = 'SqmeowConnectionChanged',
     modeline = false,
-    data = { buf = buf, connection = name, dialect = connection and connection.dialect },
+    data = { buf = buf, connection = name, dialect = dialect },
   })
 end
 
@@ -129,7 +129,7 @@ function M.set_current(id)
   end
   M.current = id
   local connection = M.current_connection()
-  changed(nil, connection and connection.name)
+  changed(nil, connection and connection.name, connection and connection.dialect)
 end
 
 --- Pin a buffer to a connection by name, or unpin it with nil, telling listeners when it changes.
@@ -143,7 +143,8 @@ function M.bind(buf, name)
     return
   end
   vim.b[buf].sqmeow_connection = name
-  changed(buf, name)
+  local connection = name and M.connection_by_name(name)
+  changed(buf, name, connection and connection.dialect)
 end
 
 --- Record a connection the plugin has asked the engine to open.

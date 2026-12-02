@@ -264,7 +264,8 @@
 --- changes, so other plugins can follow along. `data.buf` is the buffer, or
 --- nil when the active connection changed. `data.connection` is the name, or
 --- nil when it was removed. `data.dialect` is set when that connection is
---- open. The URL is left out so credentials stay in the engine. >lua
+--- open. The event omits the URL to avoid exposing credentials through its
+--- payload. >lua
 ---   vim.api.nvim_create_autocmd('User', {
 ---     pattern = 'SqmeowConnectionChanged',
 ---     callback = function(event)
