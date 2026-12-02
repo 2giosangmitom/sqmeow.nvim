@@ -6,7 +6,6 @@ lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "w
 
 [tools]
 rust = { version = "stable", components = "rustfmt,clippy" }
-node = "24"
 neovim = "0.12"
 stylua = "2"
 "aqua:Kampfkarren/selene" = "0.32"
@@ -125,14 +124,32 @@ nvim -l tests/ui/minit.lua
 '''
 
 [tasks."test:integration"]
-description = "node:test suite against real databases; services not started by db:up are skipped"
+description = "Lua mini.test suite against real databases; unavailable services are skipped"
 depends = ["build:debug"]
+usage = '''
+arg "[dialect]" help="Test file to run (e.g. postgres, sqlite, or explain)"
+arg "[case]" help="Filter cases in that file by a literal substring"
+'''
+# Like test:ui, keep any existing release engine current, since it takes precedence.
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-[ -d node_modules ] || npm ci --silent
-# Node expands the quoted glob itself; a bare directory is not accepted.
-node --test --test-concurrency=4 'tests/integration/*.test.mjs'
+if [ -x target/release/sqmeow-core ]; then
+    cargo build --release ${SQMEOW_CARGO_FLAGS:-}
+fi
+if [ -n "${usage_dialect:-}" ]; then
+    file="tests/integration/test_${usage_dialect}.lua"
+    if [ ! -f "$file" ]; then
+        echo "No integration test file for $usage_dialect" >&2
+        exit 1
+    fi
+    exec nvim --clean -l tests/integration/run.lua "$file" ${usage_case:+"$usage_case"}
+fi
+status=0
+for file in tests/integration/test_*.lua; do
+    nvim --clean -l tests/integration/run.lua "$file" || status=1
+done
+exit "$status"
 '''
 
 [tasks.docs]

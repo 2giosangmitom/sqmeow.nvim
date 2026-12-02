@@ -5,4 +5,3 @@
 *.dll
 /.tests
 .env
-/node_modules

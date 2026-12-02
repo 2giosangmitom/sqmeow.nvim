@@ -1,9 +1,7 @@
--- Blocking helpers the Node suite calls through `nvim_exec_lua`, as `require('integration')`.
---
 -- Connections and queries go through the public API (`sqmeow.api.connection`,
 -- `sqmeow.api.query`), the way the editor drives them; metadata, edits and cancellation go
 -- through the RPC client the plugin itself uses. Every engine event is recorded here, so a case
--- can wait for the one it caused. Everything returned is plain data, so it survives msgpack.
+-- can wait for the one it caused.
 
 local rpc = require('sqmeow.rpc.client')
 
@@ -18,10 +16,6 @@ M.calls = {}
 --- Every `conn:state` per connection id, oldest first.
 ---@type table<integer, table[]>
 M.connections = {}
---- What the plugin told the user.
----@type { message: string, level: integer|nil }[]
-M.notifications = {}
-
 local DEFAULT_TIMEOUT = 30000
 -- Rows read back per result. The cases never hold more than this.
 local ROW_LIMIT = 10000
@@ -31,14 +25,12 @@ local CELL_LIMIT = 50
 for _, name in ipairs({
   'conn:state',
   'call:state',
-  'call:view',
   'explain:done',
   'schema:nodes',
   'structure:done',
   'relationships:done',
   'routine:done',
   'apply:done',
-  'export:done',
 }) do
   M.events[name] = {}
   rpc.on(name, function(payload)
@@ -52,10 +44,8 @@ for _, name in ipairs({
   end)
 end
 
--- The plugin reports through vim.notify; keep it for assertions instead of the message area.
-vim.notify = function(message, level)
-  table.insert(M.notifications, { message = tostring(message), level = level })
-end
+-- The cases assert on RPC results and often produce expected errors in the message area.
+vim.notify = function() end
 
 --- Wait for `condition`, failing with `what` after `timeout` milliseconds.
 ---@param what string
@@ -105,12 +95,13 @@ end
 
 --- Open a connection through `sqmeow.api.connection.connect` and wait for it to settle.
 ---@param url string
----@param opts table|nil `name`, `database`, `read_only`, `timeout`.
+---@param opts table|nil `name`, `database`, `read_only`, `timeout`, `keep`.
 ---@return table connection `id`, `state`, `dialect`, `error`, `notice`, `current_database`.
 function M.connect(url, opts)
-  opts = opts or {}
-  local timeout = opts.timeout
+  opts = vim.deepcopy(opts or {})
+  local timeout, keep = opts.timeout, opts.keep
   opts.timeout = nil
+  opts.keep = nil
   local id, err = require('sqmeow.api.connection').connect(url, opts)
   if not id then
     return { state = 'refused', error = err }
@@ -125,6 +116,9 @@ function M.connect(url, opts)
   for _, payload in ipairs(seen) do
     notice = payload.notice or notice
   end
+  if last.state == 'connected' and keep ~= false then
+    M.conn = id
+  end
   return {
     id = id,
     state = last.state,
@@ -133,6 +127,13 @@ function M.connect(url, opts)
     notice = notice,
     current_database = last.current_database,
   }
+end
+
+--- Open a connection that must succeed.
+function M.open(url, opts)
+  local connection = M.connect(url, opts)
+  assert(connection.state == 'connected', connection.error or connection.state)
+  return connection
 end
 
 --- Close a connection.
@@ -145,14 +146,19 @@ function M.disconnect(id)
   for _, connection in ipairs(api.connections()) do
     api.disconnect(connection.id)
   end
+  M.conn = nil
 end
 
 --- Submit SQL through `sqmeow.api.query.execute` without waiting.
 ---@param sql string
----@param opts table `conn_id`, and anything else `execute` takes.
+---@param opts? table `conn_id`, and anything else `execute` takes.
 ---@return table submitted `call_id`, or `error` when it was refused before running.
 function M.execute(sql, opts)
-  opts = vim.tbl_extend('keep', opts or {}, { confirmed = true, history = false })
+  opts = vim.tbl_extend('keep', opts or {}, {
+    conn_id = M.conn,
+    confirmed = true,
+    history = false,
+  })
   local call_id, err = require('sqmeow.api.query').execute(sql, opts)
   if not call_id then
     return { error = err or 'refused' }
@@ -220,9 +226,9 @@ end
 
 --- Run SQL and wait for it. Refusals come back as `{ state = 'refused', error }`.
 ---@param sql string
----@param opts table `conn_id`, `timeout`, and anything else `execute` takes.
+---@param opts? table `conn_id`, `timeout`, and anything else `execute` takes.
 ---@return table
-function M.run(sql, opts)
+function M.query(sql, opts)
   opts = vim.deepcopy(opts or {})
   local timeout = opts.timeout
   opts.timeout = nil
@@ -231,6 +237,20 @@ function M.run(sql, opts)
     return { state = 'refused', error = submitted.error }
   end
   return M.wait_call(submitted.call_id, timeout)
+end
+
+--- Run SQL that must succeed, returning the result.
+function M.run(sql, opts)
+  local result = M.query(sql, opts)
+  assert(result.state == 'done', ('%s ended %s: %s'):format(sql, result.state, result.error))
+  return result
+end
+
+--- Run SQL that must fail, returning the error text.
+function M.fail(sql, opts)
+  local result = M.query(sql, opts)
+  assert(result.state ~= 'done', sql .. ' should fail, but it ran')
+  return result.error or ''
 end
 
 --- Whether a call is still running.
@@ -257,10 +277,14 @@ end
 
 --- Start an apply and answer a handle to wait on, or `{ error }` when it was refused.
 ---@return table
-function M.apply_start(conn_id, call_id, statements)
+function M.apply_start(statements, call_id, opts)
+  local conn_id = (opts or {}).conn or M.conn
   local before = #M.events['apply:done']
-  local reply =
-    M.request('apply', { conn_id = conn_id, call_id = call_id, statements = statements })
+  local reply = M.request('apply', {
+    conn_id = conn_id,
+    call_id = call_id or 0,
+    statements = statements,
+  })
   if not reply.ok then
     return { error = reply.error }
   end
@@ -289,23 +313,23 @@ end
 
 --- Apply statements to a connection and wait for the outcome.
 ---@return table `apply:done` payload, `error` set when it failed.
-function M.apply(conn_id, call_id, statements, timeout)
-  return M.apply_wait(M.apply_start(conn_id, call_id, statements), timeout)
+function M.apply(statements, call_id, opts)
+  return M.apply_wait(M.apply_start(statements, call_id, opts), (opts or {}).timeout)
 end
 
 --- Plan staged changes to a held result and apply them.
 ---@return table `{ planned, error }`
-function M.edit(conn_id, call_id, changes, timeout)
+function M.edit(call_id, changes, opts)
   local planned = M.plan(call_id, changes)
   if not planned.ok then
     return { stage = 'plan', error = planned.error }
   end
-  local done = M.apply(conn_id, call_id, planned.value, timeout)
+  local done = M.apply(planned.value, call_id, opts)
   return { stage = 'apply', statements = planned.value, error = done.error }
 end
 
 --- Send a request that reports through `event` tagged with a request id, and wait for it.
-local function tagged(method, event, args, timeout)
+local function tagged(method, event, args)
   args.request_id = args.request_id or request_id()
   local reply = M.request(method, args)
   if not reply.ok then
@@ -319,49 +343,46 @@ local function tagged(method, event, args, timeout)
         return true
       end
     end
-  end, timeout)
+  end)
   return found
 end
 
 --- One level of the schema tree: `path` is `{}`, `{ schema }`, `{ schema, group }` or
 --- `{ schema, group, relation }`.
-function M.introspect(conn_id, path, timeout)
-  return tagged('introspect', 'schema:nodes', { conn_id = conn_id, path = path or {} }, timeout)
+function M.introspect(path, conn_id)
+  return tagged('introspect', 'schema:nodes', { conn_id = conn_id or M.conn, path = path or {} })
 end
 
 --- A relation's columns, indexes and details.
-function M.structure(conn_id, schema, relation, timeout)
+function M.structure(schema, relation, conn_id)
   return tagged(
     'structure',
     'structure:done',
-    { conn_id = conn_id, schema = schema or '', relation = relation },
-    timeout
+    { conn_id = conn_id or M.conn, schema = schema or '', relation = relation }
   )
 end
 
 --- The foreign keys into and out of a relation.
-function M.relationships(conn_id, schema, relation, timeout)
+function M.relationships(schema, relation, conn_id)
   return tagged(
     'relationships',
     'relationships:done',
-    { conn_id = conn_id, schema = schema or '', relation = relation },
-    timeout
+    { conn_id = conn_id or M.conn, schema = schema or '', relation = relation }
   )
 end
 
 --- A routine's definition.
-function M.routine_source(conn_id, schema, name, kind, timeout)
+function M.routine_source(schema, name, kind, conn_id)
   return tagged(
     'routine_source',
     'routine:done',
-    { conn_id = conn_id, schema = schema, name = name, kind = kind },
-    timeout
+    { conn_id = conn_id or M.conn, schema = schema, name = name, kind = kind }
   )
 end
 
 --- The schema a connection opens on: the one introspection marks default, else the first.
-function M.default_schema(conn_id, timeout)
-  local top = M.introspect(conn_id, {}, timeout)
+function M.default_schema(conn_id)
+  local top = M.introspect({}, conn_id)
   if top.error then
     return nil
   end
@@ -377,13 +398,21 @@ function M.default_schema(conn_id, timeout)
   return first
 end
 
---- Notifications since `from` (1-based index into the list), as text.
-function M.messages(from)
-  local out = {}
-  for index = from or 1, #M.notifications do
-    out[#out + 1] = M.notifications[index].message
+--- Column names and positions in the Lua result tables (one-based).
+function M.names(result)
+  return vim.tbl_map(function(column)
+    return column.name
+  end, result.columns or {})
+end
+
+function M.column(result, name)
+  local names = M.names(result)
+  for index, column in ipairs(names) do
+    if column == name then
+      return index
+    end
   end
-  return out
+  error(('no column %s in %s'):format(name, table.concat(names, ', ')), 2)
 end
 
 return M

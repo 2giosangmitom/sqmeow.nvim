@@ -16,14 +16,14 @@ sqmeow.nvim is a Neovim database client split across two processes. The Lua plug
 | `crates/sqmeow-adapters/` | One module per dialect; `Backend` erases the concrete adapter                                     |
 | `crates/sqmeow-core/`     | Engine binary, RPC transport and framing (`src/rpc/`), handlers (`src/server/`)                   |
 | `tests/ui/`               | Lua `mini.test` suite for UI and pure Lua logic; `minit.lua` also drives doc generation           |
-| `tests/integration/`      | Node `node:test` suite driving headless Neovim via the `neovim` npm client against real databases |
+| `tests/integration/`      | Lua `mini.test` suite exercising the plugin and engine in headless Neovim against real databases |
 | `doc/sqmeow.txt`          | Generated Vim help; never edit by hand                                                            |
 
 Architecture background: [DeepWiki](https://deepwiki.com/2giosangmitom/sqmeow.nvim).
 
 ## Workflow
 
-[mise](https://mise.jdx.dev) supplies the toolchain from `mise.toml`: Rust, Node.js, Neovim, the Lua linters, and the DuckDB C library with headers (it also sets `DUCKDB_LIB_DIR`, `DUCKDB_INCLUDE_DIR`, and the loader path). SQLite links against the system `libsqlite3`. Run `mise install` once, then everything through `mise run <task>`; `mise tasks` lists them.
+[mise](https://mise.jdx.dev) supplies the toolchain from `mise.toml`: Rust, Neovim, the Lua linters, and the DuckDB C library with headers (it also sets `DUCKDB_LIB_DIR`, `DUCKDB_INCLUDE_DIR`, and the loader path). SQLite links against the system `libsqlite3`. Run `mise install` once, then everything through `mise run <task>`; `mise tasks` lists them.
 
 ```sh
 mise run docs:check  # bootstrap .tests/ plugins for LuaLS, then check generated help
@@ -43,17 +43,17 @@ Run `mise run docs:check` once on a fresh checkout; LuaLS needs the plugins it d
 
 ### Database tests
 
-`mise run db:up` starts the Docker services; `mise run db:down` stops them and deletes their data. The integration suite discovers running compose services itself (`tests/integration/servers.mjs`), so missing servers skip their cases and still report green. `mise run db:up && mise run test` is a complete run. One file or test: `node --test --test-name-pattern=<x> tests/integration/postgres.test.mjs` after `mise run build:debug`. The Lua harness wipes its plugin data root under `.tests/` before each run.
+`mise run db:up` starts the Docker services; `mise run db:down` stops them and deletes their data. The integration suite discovers running Compose services (`tests/integration/servers.lua`) and skips unavailable servers. `SQMEOW_TEST_<DIALECT>_URL` overrides discovery for that dialect. Use `mise run test:integration postgres` for one file, or `mise run test:integration postgres 'cancelled apply'` to filter cases. Each integration file gets a temporary data directory; the UI suite keeps its data under `.tests/` and wipes it before each run.
 
 ### Writing tests
 
 Rust keeps unit tests only, for logic that needs no database; `rstest` named cases suit the same behavior over multiple inputs. Connectivity, CRUD, and dialect regressions go in `tests/integration/`. Reserve larger scenarios for transactions, cancellation, and editor state, and do not re-create a whole scenario when a targeted test will do.
 
-A new dialect needs connectivity and CRUD coverage in `tests/integration/<dialect>.test.mjs`; UI and pure Lua behavior goes in the `mini.test` suite under `tests/ui/`.
+A new dialect needs connectivity and CRUD coverage in `tests/integration/test_<dialect>.lua`; UI and pure Lua behavior goes in the suite under `tests/ui/`. Both use `mini.test`.
 
 ### Which engine binary loads
 
-Lookup order is `core.path/bin`, then `target/release`, then `target/debug`. `mise run test:ui` and `mise run test:integration` build debug, and `test:ui` refreshes an existing release binary. After a manual rebuild, check which binary is in use and run `:Sqmeow restart`.
+Lookup order is `core.path/bin`, then `target/release`, then `target/debug`. Both Lua test tasks build debug and refresh an existing release binary. After a manual rebuild, check which binary is in use and run `:Sqmeow restart`.
 
 ## Invariants
 
@@ -62,4 +62,4 @@ Lookup order is `core.path/bin`, then `target/release`, then `target/debug`. `mi
 - stdout carries RPC frames only. Send diagnostics to stderr through `tracing`; `SQMEOW_LOG` sets verbosity and `:Sqmeow messages` shows collected lines.
 - Filtering, sorting, and aggregation run on retained snapshots and must not re-run the query; only an explicit refresh does. Preserve original row indices and key columns for staged edits so edits target real rows, not display positions.
 - Help is generated. Edit the EmmyLua prose and annotations in the inputs that `scripts/minidoc.lua` lists (`lua/sqmeow/init.lua`, `config.lua`, `keymap.lua`, `api/*.lua`), run `mise run docs`, and commit `doc/sqmeow.txt`. `mise run docs:check` fails on any diff.
-- A new dialect gets a module under `crates/sqmeow-adapters/src/`, wiring in `Backend` and `supported()`, a `Dialect::from_url` scheme, an integration test at `tests/integration/<dialect>.test.mjs`, a `compose.yaml` service, and an entry in `tests/integration/servers.mjs`.
+- A new dialect gets a module under `crates/sqmeow-adapters/src/`, wiring in `Backend` and `supported()`, a `Dialect::from_url` scheme, an integration test at `tests/integration/test_<dialect>.lua`, a `compose.yaml` service, and an entry in `tests/integration/servers.lua`.

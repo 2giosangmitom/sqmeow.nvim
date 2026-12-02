@@ -15,7 +15,7 @@ Look for issues labeled `good first issue`, or ask for help finding something to
 
 ## Development setup
 
-Install [mise](https://mise.jdx.dev/getting-started.html) and the SQLite 3 development package (`libsqlite3-dev` on Debian/Ubuntu, `sqlite` on Arch and Homebrew). Everything else comes from [`mise.toml`](mise.toml): Rust with `rustfmt` and `clippy`, Node.js, Neovim, `stylua`, `selene`, `lua-language-server`, and the DuckDB C library and headers.
+Install [mise](https://mise.jdx.dev/getting-started.html) and the SQLite 3 development package (`libsqlite3-dev` on Debian/Ubuntu, `sqlite` on Arch and Homebrew). Everything else comes from [`mise.toml`](mise.toml): Rust with `rustfmt` and `clippy`, Neovim, `stylua`, `selene`, `lua-language-server`, and the DuckDB C library and headers.
 
 Clone the repository, enter its directory, and run:
 
@@ -64,7 +64,7 @@ mise run test:ui
 | `mise run lint`             | Run Rust and Lua linters (`lint:rust`, `lint:lua`)       |
 | `mise run test:rust`        | Run Rust unit tests                                      |
 | `mise run test:ui`          | Build the engine and run the Lua UI tests in `tests/ui/` |
-| `mise run test:integration` | Build the engine and run the Node integration suite      |
+| `mise run test:integration` | Build the engine and run the Lua integration suite       |
 | `mise run test`             | Run all three test suites                                |
 | `mise run docs`             | Regenerate `doc/sqmeow.txt`                              |
 | `mise run docs:check`       | Check documentation                                      |
@@ -84,11 +84,11 @@ The suites are split by what they need:
 
 - Rust (`cargo test`): unit tests only, no databases.
 - `tests/ui/`: Lua [`mini.test`](https://github.com/echasnovski/mini.test) suite for the UI and pure Lua logic, run in headless Neovim.
-- `tests/integration/`: Node [`node:test`](https://nodejs.org/api/test.html) suite that drives headless Neovim through the `neovim` npm client against real databases.
+- `tests/integration/`: Lua `mini.test` suite that exercises the plugin and engine against real databases. Each file runs in its own headless Neovim process.
 
 ### Database tests
 
-SQLite and DuckDB integration tests need no Docker services. The server-based databases (PostgreSQL, MySQL, Redis, etc.) require Docker:
+SQLite and DuckDB integration tests need no Docker services. Use Compose to start the server-based databases (PostgreSQL, MySQL, Redis, etc.):
 
 ```sh
 # Start test databases
@@ -101,18 +101,16 @@ mise run test:integration
 mise run db:down
 ```
 
-The suite checks which compose services are running and skips the cases for the rest, so it can pass without exercising every database.
+The suite skips unavailable services. MariaDB is in an optional profile; start it with `docker compose --profile mariadb up -d --wait mariadb`. To use a server outside Compose, set its `SQMEOW_TEST_<DIALECT>_URL` environment variable (for example, `SQMEOW_TEST_POSTGRES_URL`).
 
 ### Running individual tests
 
-Run one integration test file, or only the tests whose name matches a pattern:
+Run one integration test file, or filter its cases by a literal substring:
 
 ```sh
-node --test tests/integration/postgres.test.mjs
-node --test --test-name-pattern=<pattern> tests/integration/postgres.test.mjs
+mise run test:integration postgres
+mise run test:integration postgres 'cancelled apply'
 ```
-
-Run `mise run build:debug` first so the suite tests a current engine, and `npm ci` once to install the Node dependencies.
 
 A single Rust unit test:
 
