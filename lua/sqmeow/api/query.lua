@@ -231,7 +231,7 @@ function M.execute_range(first, last)
   return M.execute(table.concat(lines, '\n'), { source_buf = buf })
 end
 
---- Cancel the edit apply, else the current query.
+--- Cancel the edit apply, latest pending plan, or current query.
 --- Async: true means asked, not that the DB stopped or rolled back SQL.
 ---@return boolean stopped Whether the engine accepted cancellation.
 function M.cancel()
@@ -288,13 +288,23 @@ function M.prev_result()
   require('sqmeow.ui.result').actions.prev_result()
 end
 
---- Explain a SQL statement in the visual execution plan viewer.
---- Runs silently over RPC without opening the result grid or recording history.
---- On PostgreSQL, read-only statements use `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`
---- and mutating statements use safe `EXPLAIN (FORMAT JSON)`.
----@param sql string SQL statement to explain.
+--- Open the selected statement's estimated plan without replacing the results
+--- or adding to query history. Use `analyze = true` to request runtime statistics
+--- where available. Analysis can execute the statement, including writes.
+--- `:Sqmeow explain [--analyze] [sql]` also accepts a line range or uses the cursor.
+---
+--- Plans are available on PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite,
+--- DuckDB, SQL Server, Oracle, ClickHouse, MongoDB and SurrealDB. Redis Search
+--- supports the predicate of `FT.SEARCH` and `FT.AGGREGATE` (without `PARAMS`).
+--- The viewer displays an operator tree or the backend's native text or XML.
+--- Plain Redis commands and CQL have no estimated plan API. SQL Server, Oracle,
+--- SQLite, ClickHouse, and Redis Search provide estimated plans only.
+--- MySQL/MariaDB estimates and SQL Server Showplan use a separate session;
+--- session-local tables and uncommitted changes are not visible. A MySQL
+--- server may reject a DML estimate in the read-only planning session.
+---@param sql string Statement or buffer text to explain.
 ---@param opts table|nil `conn_id` picks a connection; `source_buf` picks the
---- buffer for binding lookup; `analyze` overrides read-only auto-detection.
+--- buffer for binding lookup; `line` selects a zero-based line; `analyze` opts in to execution.
 ---@return integer|nil call_id
 ---@return string|nil error
 function M.explain(sql, opts)
@@ -314,7 +324,11 @@ function M.explain(sql, opts)
     return nil, reason
   end
 
-  return require('sqmeow.ui.explain').run(connection, sql, { analyze = opts.analyze })
+  return require('sqmeow.ui.explain').run(
+    connection,
+    sql,
+    { analyze = opts.analyze, line = opts.line }
+  )
 end
 
 --- Explain the statement under the cursor in the current buffer.
@@ -324,14 +338,11 @@ end
 function M.explain_statement(opts)
   local buf = vim.api.nvim_get_current_buf()
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
-  local sql = require('sqmeow.ui.explain').statement_at_line(lines, cursor_line)
-  if not sql then
-    notify('there is nothing to explain', vim.log.levels.WARN)
-    return nil, 'there is nothing to explain'
-  end
-  local merged = vim.tbl_extend('force', opts or {}, { source_buf = buf })
-  return M.explain(sql, merged)
+  local merged = vim.tbl_extend('force', opts or {}, {
+    line = vim.api.nvim_win_get_cursor(0)[1] - 1,
+    source_buf = buf,
+  })
+  return M.explain(table.concat(lines, '\n'), merged)
 end
 
 --- Explain the current or most recent visual selection.

@@ -195,6 +195,25 @@ impl Adapter for ClickHouseAdapter {
         Dialect::ClickHouse
     }
 
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        use crate::explain::{PLAN_ROWS, QUERIES, column, estimated_only, query_body};
+        estimated_only(analyze, "ClickHouse")?;
+        query_body(statement, QUERIES)?;
+        let plan = self
+            .execute(
+                &format!("EXPLAIN PLAN json = 1, indexes = 1 {statement}"),
+                PLAN_ROWS,
+                cancel,
+            )
+            .await?;
+        column("ClickHouse", "json", &plan, 0)
+    }
+
     async fn execute(
         &self,
         statement: &str,

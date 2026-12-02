@@ -232,6 +232,40 @@ impl Adapter for MongoAdapter {
         Dialect::MongoDb
     }
 
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        let Statement::Command { db, command } = parse(statement)? else {
+            return Err(Error::driver("explain requires a MongoDB command"));
+        };
+        let database = self
+            .client
+            .database(&db.unwrap_or_else(|| self.selected_database()));
+        let verbosity = if analyze {
+            "executionStats"
+        } else {
+            "queryPlanner"
+        };
+        let (command, tag) = tagged(doc! { "explain": command, "verbosity": verbosity });
+        let reply = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                self.kill(&tag).await;
+                return Err(Error::Cancelled);
+            }
+            result = database.run_command(command) => result.map_err(Error::driver)?,
+        };
+        let json = Bson::Document(reply).into_relaxed_extjson();
+        Ok(sqmeow_db::adapter::ExplainPlan {
+            engine: "MongoDB",
+            format: "json",
+            raw: serde_json::to_string_pretty(&json).map_err(Error::driver)?,
+        })
+    }
+
     /// A name as a JSON string, which is how a command document names a collection.
     fn quote_ident(&self, name: &str) -> String {
         serde_json::Value::from(name).to_string()

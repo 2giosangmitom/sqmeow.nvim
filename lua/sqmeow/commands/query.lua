@@ -29,14 +29,21 @@ M.subcommands = {
   },
   explain = {
     desc = 'Explain the statement under the cursor, the selection, or the given SQL',
-    run = function(args, opts)
-      if #args > 0 then
-        return void(require('sqmeow.api.query').explain(table.concat(args, ' ')))
+    run = function(_, opts)
+      local query = require('sqmeow.api.query')
+      local sql = opts.args:match('^%s*%S+%s+(.*)$') or ''
+      local analyze = sql == '--analyze' or sql:match('^%-%-analyze%s') ~= nil
+      local settings = { analyze = analyze }
+      if analyze then
+        sql = vim.trim(sql:sub(#'--analyze' + 1))
+      end
+      if sql ~= '' then
+        return void(query.explain(sql, settings))
       end
       if opts.range and opts.range > 0 then
-        return void(require('sqmeow.api.query').explain_range(opts.line1, opts.line2))
+        return void(query.explain_range(opts.line1, opts.line2, settings))
       end
-      void(require('sqmeow.api.query').explain_statement())
+      void(query.explain_statement(settings))
     end,
   },
   cancel = {

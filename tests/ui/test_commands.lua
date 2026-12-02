@@ -106,6 +106,21 @@ T['execute without words runs the buffer, or the lines a range covers'] = functi
   eq(called, { 'buffer', { 1, 2 } })
 end
 
+T['explain preserves SQL text and requires an explicit option to analyze'] = function()
+  local calls = {}
+  local query = require('sqmeow.api.query')
+  helpers.stub(query, 'explain', function(sql, opts)
+    table.insert(calls, { sql, opts.analyze })
+  end)
+  helpers.stub(query, 'explain_range', function(first, last, opts)
+    table.insert(calls, { first, last, opts.analyze })
+  end)
+  vim.api.nvim_set_current_buf(helpers.temp_buf({ 'select 1;' }))
+  vim.cmd([[Sqmeow explain select 'a  b']])
+  vim.cmd('1Sqmeow explain --analyze')
+  eq(calls, { { "select 'a  b'", false }, { 1, 1, true } })
+end
+
 T['export writes a file, or copies with clipboard as the path'] = function()
   local seen = {}
   helpers.stub(require('sqmeow.api.export'), 'export', function(opts)

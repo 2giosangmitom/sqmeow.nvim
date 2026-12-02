@@ -442,6 +442,64 @@ impl Adapter for RedisAdapter {
         Dialect::Redis
     }
 
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        crate::explain::estimated_only(analyze, "Redis Search")?;
+        let words = split_command(statement).map_err(Error::Driver)?;
+        let [command, index, predicate, options @ ..] = words.as_slice() else {
+            return Err(Error::driver(
+                "Redis exposes plans for FT.SEARCH and FT.AGGREGATE predicates",
+            ));
+        };
+        if ![
+            b"FT.SEARCH".as_slice(),
+            b"FT.AGGREGATE",
+            b"FT.EXPLAIN",
+            b"FT.EXPLAINCLI",
+        ]
+        .iter()
+        .any(|verb| command.eq_ignore_ascii_case(verb))
+        {
+            return Err(Error::driver(
+                "Redis exposes plans for FT.SEARCH and FT.AGGREGATE predicates",
+            ));
+        }
+        // The module only accepts a predicate and dialect. Reject parameters it
+        // cannot substitute instead of reporting a plan for a different predicate.
+        if options
+            .iter()
+            .any(|word| word.eq_ignore_ascii_case(b"PARAMS"))
+        {
+            return Err(Error::driver(
+                "Redis Search cannot explain a predicate with PARAMS",
+            ));
+        }
+        let mut request = redis::cmd("FT.EXPLAIN");
+        request.arg(index.as_slice()).arg(predicate.as_slice());
+        if let Some(dialect) = options.windows(2).rev().find_map(|pair| {
+            (pair[0].eq_ignore_ascii_case(b"DIALECT")
+                && !pair[1].is_empty()
+                && pair[1].iter().all(u8::is_ascii_digit))
+            .then_some(pair[1].as_slice())
+        }) {
+            request.arg("DIALECT").arg(dialect);
+        }
+        let raw = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(Error::Cancelled),
+            result = self.query::<String>(&request) => result?,
+        };
+        Ok(sqmeow_db::adapter::ExplainPlan {
+            engine: "Redis Search",
+            format: "text",
+            raw,
+        })
+    }
+
     /// A key quoted so a command line reads it back as one word.
     fn quote_ident(&self, name: &str) -> String {
         quote(name)

@@ -1261,7 +1261,7 @@ Return ~
 ------------------------------------------------------------------------------
                                                      *sqmeow.api.query.cancel()*
                           `sqmeow.api.query.cancel`()
-Cancel the edit apply, else the current query.
+Cancel the edit apply, latest pending plan, or current query.
 Async: true means asked, not that the DB stopped or rolled back SQL.
 Return ~
 `(boolean)` stopped Whether the engine accepted cancellation.
@@ -1299,14 +1299,24 @@ Show the previous statement's result from a multi-statement run.
 ------------------------------------------------------------------------------
                                                     *sqmeow.api.query.explain()*
                    `sqmeow.api.query.explain`({sql}, {opts})
-Explain a SQL statement in the visual execution plan viewer.
-Runs silently over RPC without opening the result grid or recording history.
-On PostgreSQL, read-only statements use `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`
-and mutating statements use safe `EXPLAIN (FORMAT JSON)`.
+Open the selected statement's estimated plan without replacing the results
+or adding to query history. Use `analyze = true` to request runtime statistics
+where available. Analysis can execute the statement, including writes.
+`:Sqmeow explain [--analyze] [sql]` also accepts a line range or uses the cursor.
+
+Plans are available on PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite,
+DuckDB, SQL Server, Oracle, ClickHouse, MongoDB and SurrealDB. Redis Search
+supports the predicate of `FT.SEARCH` and `FT.AGGREGATE` (without `PARAMS`).
+The viewer displays an operator tree or the backend's native text or XML.
+Plain Redis commands and CQL have no estimated plan API. SQL Server, Oracle,
+SQLite, ClickHouse, and Redis Search provide estimated plans only.
+MySQL/MariaDB estimates and SQL Server Showplan use a separate session;
+session-local tables and uncommitted changes are not visible. A MySQL
+server may reject a DML estimate in the read-only planning session.
 Parameters ~
-{sql} `(string)` SQL statement to explain.
+{sql} `(string)` Statement or buffer text to explain.
 {opts} `(table|nil)` `conn_id` picks a connection; `source_buf` picks the
-buffer for binding lookup; `analyze` overrides read-only auto-detection.
+buffer for binding lookup; `line` selects a zero-based line; `analyze` opts in to execution.
 Return ~
 `(integer|nil)` call_id
 Return ~

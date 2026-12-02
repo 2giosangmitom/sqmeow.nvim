@@ -69,11 +69,8 @@ pub fn first_word(statement: &str) -> String {
                 .split_once('\n')
                 .map_or("", |(_, tail)| tail)
                 .trim_start();
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after
-                .split_once("*/")
-                .map_or("", |(_, tail)| tail)
-                .trim_start();
+        } else if rest.starts_with("/*") {
+            rest = after_block_comment(rest).unwrap_or("").trim_start();
         } else {
             break;
         }
@@ -82,6 +79,106 @@ pub fn first_word(statement: &str) -> String {
         .take_while(|character| character.is_alphabetic())
         .collect::<String>()
         .to_lowercase()
+}
+
+/// Return the source after a leading block comment, including nested comments.
+fn after_block_comment(sql: &str) -> Option<&str> {
+    let mut bytes = sql.as_bytes().windows(2).enumerate();
+    let mut depth = 0;
+    while let Some((index, pair)) = bytes.next() {
+        match pair {
+            b"/*" => depth += 1,
+            b"*/" => {
+                depth -= 1;
+                if depth == 0 {
+                    return sql.get(index + 2..);
+                }
+            }
+            _ => continue,
+        }
+        bytes.next(); // A delimiter's bytes cannot participate in another delimiter.
+    }
+    None
+}
+
+/// Unwrap the usual SQL EXPLAIN syntax without propagating any execution options.
+/// The viewer always chooses its own dialect-specific options.
+pub fn explain_target(dialect: Dialect, sql: &str) -> Result<&str, String> {
+    use sqlparser::tokenizer::Token;
+
+    let tokens = parameters::tokens(dialect, sql)?;
+    let mut code = tokens
+        .iter()
+        .filter(|part| !matches!(part.token, Token::Whitespace(_)))
+        .peekable();
+    let word = |token: &Token, name: &str| matches!(token, Token::Word(word) if word.quote_style.is_none() && word.value.eq_ignore_ascii_case(name));
+    if code.peek().is_none_or(|part| !word(&part.token, "explain")) {
+        return Ok(sql);
+    }
+    code.next();
+    if code.peek().is_some_and(|part| part.token == Token::LParen) {
+        let mut depth = 0;
+        for part in code.by_ref() {
+            match part.token {
+                Token::LParen => depth += 1,
+                Token::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        while code.peek().is_some_and(|part| {
+            ["analyze", "analyse", "verbose", "query", "plan"]
+                .iter()
+                .any(|name| word(&part.token, name))
+        }) {
+            code.next();
+        }
+        if code.peek().is_some_and(|part| word(&part.token, "format")) {
+            code.next();
+            if code.peek().is_some_and(|part| part.token == Token::Eq) {
+                code.next();
+            }
+            code.next();
+        }
+    }
+    let location = code
+        .next()
+        .ok_or("there is no statement to explain")?
+        .span
+        .start;
+    let mut lines = sql.split_inclusive('\n');
+    let offset: usize = lines
+        .by_ref()
+        .take(location.line as usize - 1)
+        .map(str::len)
+        .sum();
+    let column = lines
+        .next()
+        .and_then(|line| line.char_indices().nth(location.column as usize - 1))
+        .map(|(index, _)| index)
+        .ok_or("there is no statement to explain")?;
+    Ok(&sql[offset + column..])
+}
+
+/// SQL Server's normal execution unit is a batch. Plans accept one query or DML statement.
+pub fn mssql_explainable(sql: &str) -> bool {
+    use sqlparser::{ast::Statement, dialect::MsSqlDialect, parser::Parser};
+
+    Parser::parse_sql(&MsSqlDialect {}, sql).is_ok_and(|statements| {
+        matches!(
+            statements.as_slice(),
+            [Statement::Query(_)
+                | Statement::Insert(_)
+                | Statement::Update(_)
+                | Statement::Delete(_)
+                | Statement::Merge { .. }]
+        )
+    })
 }
 
 /// Returns whether each row of `statement` maps directly to a table row.
@@ -703,9 +800,9 @@ fn split_comments_only(text: &str, dialect: Dialect) -> bool {
                 .trim();
             continue;
         }
-        if let Some(after) = rest.strip_prefix("/*") {
-            match after.split_once("*/") {
-                Some((_, tail)) => rest = tail.trim(),
+        if rest.starts_with("/*") {
+            match after_block_comment(rest) {
+                Some(tail) => rest = tail.trim(),
                 None => return true,
             }
             continue;

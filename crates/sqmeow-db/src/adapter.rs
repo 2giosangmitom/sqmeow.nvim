@@ -17,6 +17,13 @@ use crate::node::{
 };
 use crate::result::ResultSet;
 
+/// A native execution plan, returned separately from query results.
+pub struct ExplainPlan {
+    pub engine: &'static str,
+    pub format: &'static str,
+    pub raw: String,
+}
+
 /// Query language and database family a connection speaks, including non-SQL backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
@@ -131,6 +138,19 @@ pub trait Adapter: Send + Sync {
         max_rows: usize,
         cancel: CancellationToken,
     ) -> Result<ResultSet>;
+
+    /// Explain one statement. Only an explicit `analyze` request may run it.
+    async fn explain(
+        &self,
+        _statement: &str,
+        _analyze: bool,
+        _cancel: CancellationToken,
+    ) -> Result<ExplainPlan> {
+        Err(crate::error::Error::driver(format!(
+            "{} does not expose an estimated execution plan",
+            self.dialect().name()
+        )))
+    }
 
     /// Execute one statement using native bound values, never SQL interpolation.
     async fn execute_bound(

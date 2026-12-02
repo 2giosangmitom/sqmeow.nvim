@@ -1,10 +1,6 @@
 --- Visual query execution plan viewer (`:Sqmeow explain`).
 ---
---- Executes dialect-specific `EXPLAIN` queries silently over RPC (without
---- opening the result grid, clobbering `state.call`, or polluting query
---- history) and renders an interactive operator tree with cost/time bars,
---- buffer statistics, sequential-scan and row-estimate mismatch warnings,
---- subtree folding, and an operator detail popup.
+--- Renders native plans delivered by the engine without replacing the query result.
 
 local M = {}
 
@@ -33,16 +29,17 @@ local ns = vim.api.nvim_create_namespace('sqmeow.explain')
 ---@field win integer
 ---@field entry table
 ---@field root table
----@field raw_json string
+---@field raw string
 ---@field sql string
 ---@field is_analyze boolean
 ---@field connection string
+---@field engine string
+---@field metrics boolean
 ---@field stats sqmeow.ExplainStats
 ---@field line_to_node table<integer, table>
 
 ---@class sqmeow.ExplainPending
----@field sql string
----@field is_analyze boolean
+---@field conn_id integer
 ---@field connection string
 ---@field seq integer
 
@@ -78,353 +75,6 @@ local function finish_silent_call(call_id)
     end
   end
   active_call_id = best_id
-end
-
---- Monotonic counter bumped on engine restart/stop to drop queued `done` callbacks.
-local generation = 0
-
---- True while `rpc.request('execute', ...)` for an EXPLAIN call is waiting for its `call_id`.
-local in_flight = false
-
---- Events received while `in_flight` is true, replayed once `call_id` is known.
----@type table[]
-local buffered_events = {}
-
-local function is_escape_quote(sql, quote_pos)
-  if quote_pos <= 1 then
-    return false
-  end
-  local prev = sql:sub(quote_pos - 1, quote_pos - 1)
-  if prev ~= 'e' and prev ~= 'E' then
-    return false
-  end
-  local prev2 = quote_pos > 2 and sql:sub(quote_pos - 2, quote_pos - 2) or ''
-  return prev2 == '' or not prev2:match('[%w_]')
-end
-
---- Split `sql` into statements while respecting quotes, escape strings, dollar-quotes, and comments.
---- Skips comment-only fragments so trailing comments do not look like extra statements.
---- Each entry records `{ text, start_line, end_line }` with 1-based line numbers.
----@param sql string
----@return { text: string, start_line: integer, end_line: integer }[]
-local function split_statements(sql)
-  local stmts = {}
-  local len = #sql
-  local i = 1
-  local line = 1
-  local stmt_start = 1
-  local stmt_start_line = 1
-  local has_code = false
-
-  local function flush(end_pos, end_line)
-    local raw = sql:sub(stmt_start, end_pos)
-    local trimmed = vim.trim(raw)
-    if has_code and trimmed ~= '' then
-      table.insert(stmts, {
-        text = trimmed,
-        start_line = stmt_start_line,
-        end_line = end_line,
-      })
-    end
-    has_code = false
-  end
-
-  while i <= len do
-    local ch = sql:sub(i, i)
-    local two = sql:sub(i, i + 1)
-
-    if ch == '\n' then
-      line = line + 1
-      i = i + 1
-    elseif ch == ' ' or ch == '\t' or ch == '\r' then
-      i = i + 1
-    elseif two == '--' then
-      local nl = sql:find('\n', i + 2, true)
-      if nl then
-        line = line + 1
-        i = nl + 1
-      else
-        i = len + 1
-      end
-    elseif two == '/*' then
-      local close = sql:find('*/', i + 2, true)
-      if close then
-        for _ in sql:sub(i + 2, close + 1):gmatch('\n') do
-          line = line + 1
-        end
-        i = close + 2
-      else
-        i = len + 1
-      end
-    elseif ch == "'" or ch == '"' then
-      has_code = true
-      local quote = ch
-      local escape_str = (quote == "'") and is_escape_quote(sql, i)
-      i = i + 1
-      while i <= len do
-        local c = sql:sub(i, i)
-        if escape_str and c == '\\' and i < len then
-          if sql:sub(i + 1, i + 1) == '\n' then
-            line = line + 1
-          end
-          i = i + 2
-        elseif c == '\n' then
-          line = line + 1
-          i = i + 1
-        elseif c == quote then
-          if sql:sub(i + 1, i + 1) == quote then
-            i = i + 2
-          else
-            i = i + 1
-            break
-          end
-        else
-          i = i + 1
-        end
-      end
-    elseif ch == '$' then
-      has_code = true
-      local tag = sql:match('^%$[%w_]*%$', i)
-      if tag then
-        local close = sql:find(tag, i + #tag, true)
-        if close then
-          for _ in sql:sub(i + #tag, close - 1):gmatch('\n') do
-            line = line + 1
-          end
-          i = close + #tag
-        else
-          i = len + 1
-        end
-      else
-        i = i + 1
-      end
-    elseif ch == ';' then
-      flush(i, line)
-      i = i + 1
-      stmt_start = i
-      stmt_start_line = line
-      -- Advance start line past trailing newlines/whitespace before the next statement
-      while stmt_start <= len do
-        local ws = sql:sub(stmt_start, stmt_start)
-        if ws == '\n' then
-          line = line + 1
-          stmt_start = stmt_start + 1
-          stmt_start_line = line
-        elseif ws == ' ' or ws == '\t' or ws == '\r' then
-          stmt_start = stmt_start + 1
-        else
-          break
-        end
-      end
-      i = stmt_start
-    else
-      has_code = true
-      i = i + 1
-    end
-  end
-
-  if stmt_start <= len then
-    flush(len, line)
-  end
-  return stmts
-end
-
---- Strip comments and quoted literals (including PostgreSQL `E'...'` escape strings)
---- so keyword checks ignore string/comment contents.
----@param sql string
----@return string
-local function strip_comments_and_literals(sql)
-  local out = {}
-  local len = #sql
-  local i = 1
-  while i <= len do
-    local ch = sql:sub(i, i)
-    local two = sql:sub(i, i + 1)
-    if two == '--' then
-      local nl = sql:find('\n', i + 2, true)
-      table.insert(out, ' ')
-      i = nl and (nl + 1) or (len + 1)
-    elseif two == '/*' then
-      local close = sql:find('*/', i + 2, true)
-      table.insert(out, ' ')
-      i = close and (close + 2) or (len + 1)
-    elseif ch == "'" or ch == '"' then
-      local quote = ch
-      local escape_str = (quote == "'") and is_escape_quote(sql, i)
-      table.insert(out, ' ')
-      i = i + 1
-      while i <= len do
-        local c = sql:sub(i, i)
-        if escape_str and c == '\\' and i < len then
-          i = i + 2
-        elseif c == quote then
-          if sql:sub(i + 1, i + 1) == quote then
-            i = i + 2
-          else
-            i = i + 1
-            break
-          end
-        else
-          i = i + 1
-        end
-      end
-    elseif ch == '$' then
-      local tag = sql:match('^%$[%w_]*%$', i)
-      if tag then
-        local close = sql:find(tag, i + #tag, true)
-        table.insert(out, ' ')
-        i = close and (close + #tag) or (len + 1)
-      else
-        table.insert(out, ch)
-        i = i + 1
-      end
-    else
-      table.insert(out, ch)
-      i = i + 1
-    end
-  end
-  return vim.trim(table.concat(out))
-end
-
---- Strip trailing semicolons and any leading `EXPLAIN (...)` prefix.
----@param sql string
----@return string
-function M.strip_explain(sql)
-  local cleaned = vim.trim(sql or '')
-  cleaned = cleaned:gsub(';%s*$', '')
-  cleaned = cleaned:gsub('^[Ee][Xx][Pp][Ll][Aa][Ii][Nn]%s*%b()%s*', '')
-  cleaned = cleaned:gsub('^[Ee][Xx][Pp][Ll][Aa][Ii][Nn]%s+', '')
-  return vim.trim(cleaned)
-end
-
-local MUTATING_KEYWORDS = {
-  INSERT = true,
-  UPDATE = true,
-  DELETE = true,
-  MERGE = true,
-  CREATE = true,
-  ALTER = true,
-  DROP = true,
-  TRUNCATE = true,
-  COPY = true,
-  GRANT = true,
-  REVOKE = true,
-}
-
---- Whether a cleaned uppercase SQL string contains a top-level `INTO` keyword
---- (e.g. `SELECT * INTO copy FROM orders` or `WITH c AS (...) SELECT * INTO copy FROM c`).
----@param clean string
----@return boolean
-local function has_top_level_into(clean)
-  local depth = 0
-  local i = 1
-  local len = #clean
-  while i <= len do
-    local ch = clean:sub(i, i)
-    if ch == '(' then
-      depth = depth + 1
-      i = i + 1
-    elseif ch == ')' then
-      if depth > 0 then
-        depth = depth - 1
-      end
-      i = i + 1
-    elseif ch:match('[%a_]') then
-      local s, e = clean:find('^[%a_][%w_]*', i)
-      if s and e then
-        if depth == 0 and clean:sub(s, e) == 'INTO' then
-          return true
-        end
-        i = e + 1
-      else
-        i = i + 1
-      end
-    else
-      i = i + 1
-    end
-  end
-  return false
-end
-
---- Whether a SQL statement is read-only and safe to execute with `EXPLAIN ANALYZE`.
---- Rejects data-modifying CTEs and `SELECT INTO` (both direct and after `WITH`).
----@param sql string
----@return boolean
-function M.is_read_only(sql)
-  local clean = strip_comments_and_literals(sql):upper()
-  local is_read_head = clean:match('^SELECT%f[%W]') ~= nil
-    or clean:match('^WITH%f[%W]') ~= nil
-    or clean:match('^TABLE%f[%W]') ~= nil
-    or clean:match('^VALUES%f[%W]') ~= nil
-  if not is_read_head then
-    return false
-  end
-  if has_top_level_into(clean) then
-    return false
-  end
-  if clean:match('^WITH%f[%W]') ~= nil then
-    for word in clean:gmatch('%a+') do
-      if MUTATING_KEYWORDS[word] then
-        return false
-      end
-    end
-  end
-  return true
-end
-
---- Build the dialect-specific EXPLAIN statement for a single query.
----@param dialect string
----@param sql string
----@param opts? { analyze?: boolean }
----@return string|nil explain_sql
----@return boolean is_analyze
----@return string|nil err
-function M.build_query(dialect, sql, opts)
-  opts = opts or {}
-  local stmts = split_statements(sql or '')
-  if #stmts == 0 then
-    return nil, false, 'there is nothing to explain'
-  end
-  if #stmts > 1 then
-    return nil, false, 'explain supports one statement at a time'
-  end
-
-  local cleaned = M.strip_explain(stmts[1].text)
-  if cleaned == '' then
-    return nil, false, 'there is nothing to explain'
-  end
-
-  if dialect == 'postgres' or dialect == 'postgresql' then
-    local analyze = opts.analyze
-    if analyze == nil then
-      analyze = M.is_read_only(cleaned)
-    end
-    local prefix = analyze and 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '
-      or 'EXPLAIN (FORMAT JSON) '
-    return prefix .. cleaned, analyze, nil
-  end
-
-  return nil, false, ('visual explain plan is not supported for dialect `%s` yet'):format(dialect)
-end
-
---- Extract the SQL statement containing `cursor_line` (1-based) from `lines`.
----@param lines string[]
----@param cursor_line integer
----@return string|nil
-function M.statement_at_line(lines, cursor_line)
-  if #lines == 0 then
-    return nil
-  end
-  local stmts = split_statements(table.concat(lines, '\n'))
-  if #stmts == 0 then
-    return nil
-  end
-  for _, stmt in ipairs(stmts) do
-    if cursor_line >= stmt.start_line and cursor_line <= stmt.end_line then
-      return stmt.text
-    end
-  end
-  return stmts[#stmts].text
 end
 
 ---@param n number|nil
@@ -575,54 +225,63 @@ local function show_node_details(node)
   local lines = {}
   local function add(label, val)
     if val ~= nil and val ~= '' and val ~= vim.NIL then
-      table.insert(lines, string.format('  %-22s %s', label .. ':', tostring(val)))
+      local value = tostring(val):gsub('\n', '\\n')
+      table.insert(lines, string.format('  %-22s %s', label .. ':', value))
     end
   end
 
-  add('Index Name', node['Index Name'])
-  add('Alias', node['Alias'])
-  add('Join Type', node['Join Type'])
-  add('Exclusive Share', string.format('%.1f%%', meta.pct or 0))
-  add('Exclusive Time', format_ms(meta.excl_time))
-  add('Total Time', format_ms(meta.total_time))
-  add(
-    'Actual Rows',
-    node['Actual Rows']
-        and (format_num(node['Actual Rows']) .. ' (loops: ' .. tostring(node['Actual Loops'] or 1) .. ')')
-      or nil
-  )
-  add('Estimated Rows', format_num(node['Plan Rows']))
-  add(
-    'Startup / Total Cost',
-    string.format('%.2f .. %.2f', node['Startup Cost'] or 0, node['Total Cost'] or 0)
-  )
-  add('Filter', node['Filter'])
-  add('Index Cond', node['Index Cond'])
-  add('Hash Cond', node['Hash Cond'])
-  add('Join Filter', node['Join Filter'])
-  add('Recheck Cond', node['Recheck Cond'])
-  add(
-    'Sort Key',
-    type(node['Sort Key']) == 'table' and table.concat(node['Sort Key'], ', ') or node['Sort Key']
-  )
-  add('Sort Method', node['Sort Method'])
-  add(
-    'Sort Space Used',
-    node['Sort Space Used']
-        and (tostring(node['Sort Space Used']) .. ' kB (' .. tostring(node['Sort Space Type'] or '') .. ')')
-      or nil
-  )
-  add('Rows Removed by Filter', node['Rows Removed by Filter'])
-  add('Shared Hit Blocks', node['Shared Hit Blocks'])
-  add('Shared Read Blocks', node['Shared Read Blocks'])
-  add(
-    'Temp Read / Written',
-    (node['Temp Read Blocks'] or node['Temp Written Blocks'])
-        and (tostring(node['Temp Read Blocks'] or 0) .. ' / ' .. tostring(
-          node['Temp Written Blocks'] or 0
-        ))
-      or nil
-  )
+  if node.properties then
+    for _, key in ipairs(vim.fn.sort(vim.tbl_keys(node.properties))) do
+      add(key, node.properties[key])
+    end
+  else
+    add('Index Name', node['Index Name'])
+    add('Alias', node['Alias'])
+    add('Join Type', node['Join Type'])
+    add('Exclusive Share', string.format('%.1f%%', meta.pct or 0))
+    add('Exclusive Time', format_ms(meta.excl_time))
+    add('Total Time', format_ms(meta.total_time))
+    add(
+      'Actual Rows',
+      node['Actual Rows']
+          and (format_num(node['Actual Rows']) .. ' (loops: ' .. tostring(node['Actual Loops'] or 1) .. ')')
+        or nil
+    )
+    add('Estimated Rows', format_num(node['Plan Rows']))
+    add(
+      'Startup / Total Cost',
+      string.format('%.2f .. %.2f', node['Startup Cost'] or 0, node['Total Cost'] or 0)
+    )
+    add('Filter', node['Filter'])
+    add('Index Cond', node['Index Cond'])
+    add('Hash Cond', node['Hash Cond'])
+    add('Join Filter', node['Join Filter'])
+    add('Recheck Cond', node['Recheck Cond'])
+    add(
+      'Sort Key',
+      type(node['Sort Key']) == 'table' and table.concat(node['Sort Key'], ', ') or node['Sort Key']
+    )
+    add('Sort Method', node['Sort Method'])
+    add(
+      'Sort Space Used',
+      node['Sort Space Used']
+          and (tostring(node['Sort Space Used']) .. ' kB (' .. tostring(
+            node['Sort Space Type'] or ''
+          ) .. ')')
+        or nil
+    )
+    add('Rows Removed by Filter', node['Rows Removed by Filter'])
+    add('Shared Hit Blocks', node['Shared Hit Blocks'])
+    add('Shared Read Blocks', node['Shared Read Blocks'])
+    add(
+      'Temp Read / Written',
+      (node['Temp Read Blocks'] or node['Temp Written Blocks'])
+          and (tostring(node['Temp Read Blocks'] or 0) .. ' / ' .. tostring(
+            node['Temp Written Blocks'] or 0
+          ))
+        or nil
+    )
+  end
 
   if #lines == 0 then
     table.insert(lines, '  No additional operator properties.')
@@ -672,14 +331,14 @@ local function draw(v)
   local is_analyze = v.is_analyze
   local root_cost = root['Total Cost'] or 0
 
-  local mode_str = is_analyze and 'ANALYZE + BUFFERS' or 'ESTIMATED (read-safe)'
+  local mode_str = is_analyze and 'ANALYZED' or 'ESTIMATED'
   local plan_ms = format_ms(entry['Planning Time'])
   local exec_ms = is_analyze and format_ms(entry['Execution Time'])
     or ('cost ' .. string.format('%.1f', root_cost))
 
   table.insert(
     lines,
-    ('  PostgreSQL Execution Plan  ·  %s  ·  %s'):format(v.connection or 'postgres', mode_str)
+    ('  %s Execution Plan  ·  %s  ·  %s'):format(v.engine, v.connection, mode_str)
   )
   table.insert(hls, { row = 0, sc = 0, ec = -1, hl = 'SqmeowExplainTitle' })
 
@@ -697,7 +356,7 @@ local function draw(v)
     summary = summary
       .. ('   ⚠ %d Est Mismatch%s'):format(stats.mismatches, stats.mismatches == 1 and '' or 'es')
   end
-  table.insert(lines, summary)
+  table.insert(lines, v.metrics and summary or '  Native plan')
   table.insert(hls, {
     row = 1,
     sc = 0,
@@ -727,53 +386,58 @@ local function draw(v)
       label = label .. ' (' .. node['Index Name'] .. ')'
     end
 
-    local left = connector .. fold_glyph .. label
-    local left_target = 52
-    local pad_n = math.max(2, left_target - vim.fn.strdisplaywidth(left))
-
-    local bar = cost_bar(meta.pct, 10)
-    local pct_str = string.format('%5.1f%%', meta.pct or 0)
-    local time_str = is_analyze and string.format('%8s', format_ms(meta.excl_time))
-      or string.format('%8.1f', meta.excl_cost or 0)
-    local rows_str
-    if is_analyze and node['Actual Rows'] ~= nil then
-      rows_str = string.format(
-        'rows: %-6s (est %s)',
-        format_num(node['Actual Rows']),
-        format_num(node['Plan Rows'])
-      )
-    else
-      rows_str = string.format('est rows: %s', format_num(node['Plan Rows']))
-    end
-    local flags_str = (#(meta.flags or {}) > 0) and ('  [' .. table.concat(meta.flags, ', ') .. ']')
-      or ''
-
-    local line = left
-      .. (' '):rep(pad_n)
-      .. bar
-      .. ' '
-      .. pct_str
-      .. '  '
-      .. time_str
-      .. '  '
-      .. rows_str
-      .. flags_str
+    local left = connector .. fold_glyph .. label:gsub('\n', '\\n')
     local row_idx = #lines
-    table.insert(lines, line)
     v.line_to_node[row_idx] = node
+    if not v.metrics then
+      table.insert(lines, left)
+    else
+      local left_target = 52
+      local pad_n = math.max(2, left_target - vim.fn.strdisplaywidth(left))
 
-    local sev_hl = node_severity_hl(meta, node['Node Type'])
-    local bar_start = #left + pad_n
-    table.insert(hls, { row = row_idx, sc = #connector, ec = #left, hl = sev_hl })
-    table.insert(
-      hls,
-      { row = row_idx, sc = bar_start, ec = bar_start + #bar + 1 + #pct_str, hl = sev_hl }
-    )
-    if flags_str ~= '' then
+      local bar = cost_bar(meta.pct, 10)
+      local pct_str = string.format('%5.1f%%', meta.pct or 0)
+      local time_str = is_analyze and string.format('%8s', format_ms(meta.excl_time))
+        or string.format('%8.1f', meta.excl_cost or 0)
+      local rows_str
+      if is_analyze and node['Actual Rows'] ~= nil then
+        rows_str = string.format(
+          'rows: %-6s (est %s)',
+          format_num(node['Actual Rows']),
+          format_num(node['Plan Rows'])
+        )
+      else
+        rows_str = string.format('est rows: %s', format_num(node['Plan Rows']))
+      end
+      local flags_str = (#(meta.flags or {}) > 0)
+          and ('  [' .. table.concat(meta.flags, ', ') .. ']')
+        or ''
+
+      local line = left
+        .. (' '):rep(pad_n)
+        .. bar
+        .. ' '
+        .. pct_str
+        .. '  '
+        .. time_str
+        .. '  '
+        .. rows_str
+        .. flags_str
+      table.insert(lines, line)
+
+      local sev_hl = node_severity_hl(meta, node['Node Type'])
+      local bar_start = #left + pad_n
+      table.insert(hls, { row = row_idx, sc = #connector, ec = #left, hl = sev_hl })
       table.insert(
         hls,
-        { row = row_idx, sc = #line - #flags_str, ec = #line, hl = 'SqmeowExplainFlag' }
+        { row = row_idx, sc = bar_start, ec = bar_start + #bar + 1 + #pct_str, hl = sev_hl }
       )
+      if flags_str ~= '' then
+        table.insert(
+          hls,
+          { row = row_idx, sc = #line - #flags_str, ec = #line, hl = 'SqmeowExplainFlag' }
+        )
+      end
     end
 
     if not meta.collapsed then
@@ -784,7 +448,16 @@ local function draw(v)
     end
   end
 
-  walk(root, '', true, true)
+  if entry.native_lines then
+    for _, line in ipairs(entry.native_lines) do
+      if line:find('%S') then
+        v.line_to_node[#lines] = { ['Node Type'] = 'Plan line', properties = { Text = line } }
+      end
+      table.insert(lines, '  ' .. line)
+    end
+  else
+    walk(root, '', true, true)
+  end
 
   table.insert(lines, '')
   table.insert(lines, '  ── Query ──')
@@ -858,12 +531,8 @@ function M.close()
   local win = view.win
   local buf = view.buf
   view = nil
-  if vim.api.nvim_win_is_valid(win) then
-    if #vim.api.nvim_tabpage_list_wins(0) > 1 then
-      pcall(vim.api.nvim_win_close, win, true)
-    else
-      pcall(vim.api.nvim_buf_delete, buf, { force = true })
-    end
+  if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
+    require('sqmeow.ui.layout').close_window(win)
   end
 end
 
@@ -897,9 +566,9 @@ M.actions = {
     if not v then
       return
     end
-    vim.fn.setreg('"', v.raw_json)
-    pcall(vim.fn.setreg, '+', v.raw_json)
-    notify('copied raw EXPLAIN JSON to clipboard')
+    vim.fn.setreg('"', v.raw)
+    pcall(vim.fn.setreg, '+', v.raw)
+    notify('copied the raw execution plan')
   end,
   help = function()
     require('sqmeow.ui.help').open('explain')
@@ -907,18 +576,18 @@ M.actions = {
   close = M.close,
 }
 
---- Open or reuse the explain buffer and render a parsed PostgreSQL plan document.
+--- Open or reuse the explain buffer and render a plan.
 ---@param plan_doc table
----@param raw_json string
+---@param raw string
 ---@param sql_text string
----@param opts? { is_analyze?: boolean, connection?: string }
+---@param opts? { is_analyze?: boolean, connection?: string, engine?: string, metrics?: boolean }
 ---@return boolean rendered
-function M.render(plan_doc, raw_json, sql_text, opts)
+function M.render(plan_doc, raw, sql_text, opts)
   opts = opts or {}
   local entry = (type(plan_doc) == 'table' and plan_doc[1]) or plan_doc
   local root = type(entry) == 'table' and entry.Plan or nil
   if not root then
-    notify('could not parse EXPLAIN JSON output', vim.log.levels.ERROR)
+    notify('could not read the execution plan', vim.log.levels.ERROR)
     return false
   end
 
@@ -967,10 +636,12 @@ function M.render(plan_doc, raw_json, sql_text, opts)
     win = win,
     entry = entry,
     root = root,
-    raw_json = raw_json,
+    raw = raw,
     sql = sql_text,
     is_analyze = is_analyze,
     connection = opts.connection or 'postgres',
+    engine = opts.engine or 'PostgreSQL',
+    metrics = opts.metrics ~= false,
     stats = stats,
     line_to_node = {},
   }
@@ -980,120 +651,143 @@ function M.render(plan_doc, raw_json, sql_text, opts)
   return true
 end
 
---- Handle an engine `call:state` event. Returns `true` when the call belongs to
---- an internal silent EXPLAIN run so `sqmeow.rpc.events.on_call` does not open
---- the result grid, overwrite `state.call`, or record history.
----@param payload table
----@return boolean handled
-function M.on_call(payload)
-  if type(payload) ~= 'table' then
-    return false
+local function json_tree(value, label)
+  if type(value) ~= 'table' then
+    return { ['Node Type'] = label, properties = { Value = value } }
   end
-  local call_id = payload.call_id
-  if in_flight and (not call_id or not silent_calls[call_id]) then
-    local state = require('sqmeow.core.state')
-    if not state.call or state.call.call_id ~= call_id then
-      table.insert(buffered_events, payload)
-      return true
+  local name = value['Node Type'] or value.operator or value.stage or value.name
+  local node = {
+    ['Node Type'] = type(name) == 'string' and name or label,
+    ['Relation Name'] = type(value.table_name) == 'string' and value.table_name or nil,
+    properties = {},
+    Plans = {},
+  }
+  if vim.islist(value) then
+    for index, child in ipairs(value) do
+      if type(child) == 'table' then
+        table.insert(node.Plans, json_tree(child, tostring(index)))
+      else
+        node.properties[tostring(index)] = child
+      end
+    end
+    return node
+  end
+
+  local keys = vim.tbl_keys(value)
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    local child = value[key]
+    if (key == 'children' or key == 'Plans') and type(child) == 'table' then
+      for index, operator in ipairs(child) do
+        table.insert(node.Plans, json_tree(operator, tostring(index)))
+      end
+    elseif type(child) == 'table' and next(child) then
+      table.insert(node.Plans, json_tree(child, key))
+    else
+      node.properties[key] = child
     end
   end
+  return node
+end
 
-  local pending = call_id and silent_calls[call_id]
-  if not pending then
-    return false
+local function sqlite_tree(rows)
+  local root = { ['Node Type'] = 'Query Plan', properties = {}, Plans = {} }
+  local nodes = {}
+  for _, row in ipairs(rows) do
+    nodes[row.id] = {
+      ['Node Type'] = row.detail,
+      properties = { ID = row.id, Parent = row.parent, Detail = row.detail },
+      Plans = {},
+    }
   end
-
-  if payload.state == 'error' or payload.state == 'cancelled' then
-    finish_silent_call(call_id)
-    vim.schedule(function()
-      notify('explain failed: ' .. tostring(payload.error or payload.state), vim.log.levels.ERROR)
-    end)
-    return true
+  for _, row in ipairs(rows) do
+    local parent = nodes[row.parent] or root
+    table.insert(parent.Plans, nodes[row.id])
   end
+  return root
+end
 
-  if payload.state == 'done' then
-    finish_silent_call(call_id)
-    local gen = generation
-    vim.schedule(function()
-      if gen ~= generation then
-        return
-      end
-      local reply, verr = require('sqmeow.rpc.client').request('rows', {
-        call_id = call_id,
-        offset = 0,
-        limit = 10,
-      })
-      if gen ~= generation then
-        return
-      end
-      local raw = type(reply) == 'table' and reply.rows and reply.rows[1] and reply.rows[1][1]
-        or nil
-      if not raw then
-        notify('explain returned no plan rows: ' .. tostring(verr or 'empty'), vim.log.levels.ERROR)
-        return
-      end
-      local raw_str = type(raw) == 'table' and vim.json.encode(raw) or tostring(raw)
-      local ok_dec, decoded = pcall(vim.json.decode, raw_str)
-      if not ok_dec or type(decoded) ~= 'table' then
-        notify('failed to decode EXPLAIN JSON output', vim.log.levels.ERROR)
-        return
-      end
-      M.render(decoded, raw_str, pending.sql, {
-        is_analyze = pending.is_analyze,
-        connection = pending.connection,
-      })
-    end)
+local function read_plan(raw, format)
+  if format == 'text' or format == 'xml' then
+    local text = format == 'xml' and raw:gsub('>%s*<', '>\n<') or raw
+    return { native_lines = vim.split(text, '\n', { plain = true }), Plan = {} }
   end
+  local ok, decoded = pcall(vim.json.decode, raw)
+  if not ok or type(decoded) ~= 'table' then
+    return nil
+  end
+  if format == 'postgres' then
+    return decoded
+  end
+  if format == 'sqlite' then
+    return { Plan = sqlite_tree(decoded) }
+  end
+  return { Plan = json_tree(decoded, 'Query Plan') }
+end
 
-  return true
+--- Finish an explain request without passing it through query results or history.
+---@param payload table
+function M.on_done(payload)
+  local pending = silent_calls[payload.call_id]
+  if not pending or pending.conn_id ~= payload.conn_id then
+    return
+  end
+  finish_silent_call(payload.call_id)
+  if payload.cancelled then
+    return notify('explain cancelled', vim.log.levels.WARN)
+  end
+  if payload.error then
+    return notify('explain failed: ' .. payload.error, vim.log.levels.ERROR)
+  end
+  if pending.seq < call_seq then
+    return
+  end
+  local plan = read_plan(payload.raw, payload.format)
+  if not plan then
+    return notify('could not read the execution plan', vim.log.levels.ERROR)
+  end
+  M.render(plan, payload.raw, payload.sql, {
+    is_analyze = payload.analyze,
+    connection = pending.connection,
+    engine = payload.engine,
+    metrics = payload.format == 'postgres',
+  })
 end
 
 --- Execute a silent EXPLAIN query against `connection` and open the plan viewer.
 ---@param connection table Active connection from `sqmeow.core.state`.
 ---@param sql string
----@param opts? { analyze?: boolean }
+---@param opts? { analyze?: boolean, line?: integer }
 ---@return integer|nil call_id
 ---@return string|nil err
 function M.run(connection, sql, opts)
-  local dialect = connection.dialect or ''
-  local explain_sql, is_analyze, build_err = M.build_query(dialect, sql, opts)
-  if not explain_sql then
-    notify(build_err or 'cannot explain query', vim.log.levels.WARN)
-    return nil, build_err
-  end
-
+  opts = opts or {}
   require('sqmeow.rpc.events').ensure()
   local rpc = require('sqmeow.rpc.client')
 
-  in_flight = true
-  buffered_events = {}
-  local call_id, req_err = rpc.request('execute', {
-    conn_id = connection.id,
-    sql = explain_sql,
-  })
-  if call_id then
-    call_seq = call_seq + 1
-    active_call_id = call_id
-    silent_calls[call_id] = {
-      sql = M.strip_explain(sql),
-      is_analyze = is_analyze,
-      connection = connection.name or dialect,
-      seq = call_seq,
-    }
+  local supported, err = rpc.supports('explain')
+  if not supported then
+    notify(err or 'the engine does not support explain', vim.log.levels.ERROR)
+    return nil, err
   end
-  in_flight = false
-
-  local replay = buffered_events
-  buffered_events = {}
-
+  local call_id, req_err = rpc.request('explain', {
+    conn_id = connection.id,
+    sql = sql,
+    line = opts.line,
+    analyze = opts.analyze == true,
+  })
   if not call_id then
     notify(req_err or 'explain query was refused', vim.log.levels.ERROR)
     return nil, req_err
   end
 
-  for _, ev in ipairs(replay) do
-    M.on_call(ev)
-  end
+  call_seq = call_seq + 1
+  active_call_id = call_id
+  silent_calls[call_id] = {
+    conn_id = connection.id,
+    connection = connection.name or connection.dialect,
+    seq = call_seq,
+  }
   return call_id
 end
 
@@ -1105,11 +799,8 @@ end
 
 --- Clear pending silent calls on engine restart or stop.
 function M.invalidate()
-  generation = generation + 1
   silent_calls = {}
   active_call_id = nil
-  in_flight = false
-  buffered_events = {}
 end
 
 --- The explain view's state, for tests.

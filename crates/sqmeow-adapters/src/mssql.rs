@@ -651,6 +651,74 @@ impl Adapter for MsSqlAdapter {
         Dialect::MsSql
     }
 
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        crate::explain::estimated_only(analyze, "SQL Server")?;
+        if !sqmeow_db::sql::mssql_explainable(statement) {
+            return Err(Error::driver(
+                "SQL Server Explain needs one SELECT or DML statement",
+            ));
+        }
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let current = self.metadata("SELECT DB_NAME()", &[]).await?;
+        let mut config = self.config.clone();
+        if let Some(database) = current.first().and_then(|row| row.get::<&str, _>(0)) {
+            config.database(database);
+        }
+        let work = async {
+            // SHOWPLAN is connection-scoped. A dedicated connection makes cleanup
+            // automatic on error or cancellation and preserves the user's session.
+            let mut client = open(&config).await?;
+            client
+                .simple_query("SET SHOWPLAN_XML ON")
+                .await
+                .map_err(Error::driver)?
+                .into_results()
+                .await
+                .map_err(Error::driver)?;
+            let results = client
+                .simple_query(statement)
+                .await
+                .map_err(Error::driver)?
+                .into_results()
+                .await
+                .map_err(Error::driver)?;
+            let raw = results
+                .iter()
+                .flatten()
+                .filter_map(|row| {
+                    row.try_get::<&tiberius::xml::XmlData, _>(0)
+                        .ok()
+                        .flatten()
+                        .map(AsRef::as_ref)
+                        .or_else(|| row.try_get::<&str, _>(0).ok().flatten())
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if raw.is_empty() {
+                return Err(Error::driver(
+                    "SQL Server did not return a Showplan XML document",
+                ));
+            }
+            Ok(sqmeow_db::adapter::ExplainPlan {
+                engine: "SQL Server",
+                format: "xml",
+                raw,
+            })
+        };
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(Error::Cancelled),
+            result = work => result,
+        }
+    }
+
     async fn execute(
         &self,
         statement: &str,

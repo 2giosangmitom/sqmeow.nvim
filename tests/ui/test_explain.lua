@@ -6,7 +6,6 @@ local eq = MiniTest.expect.equality
 local helpers = require('tests.ui.helpers')
 
 local explain = require('sqmeow.ui.explain')
-local events = require('sqmeow.rpc.events')
 local rpc = require('sqmeow.rpc.client')
 local state = require('sqmeow.core.state')
 local result = require('sqmeow.ui.result')
@@ -72,106 +71,6 @@ local T = MiniTest.new_set({
   },
 })
 
-T['detects read-only statements and rejects data-modifying CTEs'] = function()
-  eq(explain.is_read_only('SELECT * FROM orders'), true)
-  eq(
-    explain.is_read_only('-- comment\n/* block */\nWITH cte AS (SELECT 1) SELECT * FROM cte'),
-    true
-  )
-  eq(explain.is_read_only("SELECT 'DELETE FROM orders'"), true)
-  eq(explain.is_read_only('VALUES (1, 2)'), true)
-  eq(explain.is_read_only('WITH d AS (DELETE FROM orders RETURNING id) SELECT * FROM d'), false)
-  eq(
-    explain.is_read_only(
-      "WITH s AS (SELECT E'\\'' AS v), d AS (DELETE FROM orders RETURNING id) SELECT * FROM d"
-    ),
-    false
-  )
-  eq(explain.is_read_only('SELECT * INTO orders_copy FROM orders'), false)
-  eq(explain.is_read_only('WITH cte AS (SELECT 1) SELECT * INTO orders_copy FROM cte'), false)
-  eq(explain.is_read_only('UPDATE orders SET status = 1'), false)
-  eq(explain.is_read_only('DELETE FROM orders WHERE id = 1'), false)
-  eq(explain.is_read_only('INSERT INTO orders VALUES (1)'), false)
-end
-
-T['strips existing EXPLAIN prefixes and trailing semicolons'] = function()
-  eq(explain.strip_explain('EXPLAIN (ANALYZE, BUFFERS) SELECT 1;  '), 'SELECT 1')
-  eq(explain.strip_explain('EXPLAIN SELECT * FROM orders;'), 'SELECT * FROM orders')
-end
-
-T['builds dialect-specific EXPLAIN queries safely and rejects multi-statement input'] = function()
-  local sql, analyze, err = explain.build_query('postgres', 'SELECT * FROM orders;')
-  eq(err, nil)
-  eq(analyze, true)
-  eq(sql, 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT * FROM orders')
-
-  local wsql, wanalyze, werr = explain.build_query('postgres', 'DELETE FROM orders WHERE id = 1;')
-  eq(werr, nil)
-  eq(wanalyze, false)
-  eq(wsql, 'EXPLAIN (FORMAT JSON) DELETE FROM orders WHERE id = 1')
-
-  local forced, fanalyze = explain.build_query('postgres', 'SELECT 1', { analyze = false })
-  eq(fanalyze, false)
-  eq(forced, 'EXPLAIN (FORMAT JSON) SELECT 1')
-
-  local multi, _, multi_err = explain.build_query('postgres', 'SELECT 1; DELETE FROM orders;')
-  eq(multi, nil)
-  eq(multi_err ~= nil, true)
-
-  -- Trailing line/block comments after semicolon are not a second statement
-  local trail_line, tl_analyze, tl_err =
-    explain.build_query('postgres', 'SELECT 1; -- trailing note')
-  eq(tl_err, nil)
-  eq(tl_analyze, true)
-  eq(trail_line, 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1')
-
-  local trail_block, tb_analyze, tb_err =
-    explain.build_query('postgres', 'SELECT 1; /* block note */')
-  eq(tb_err, nil)
-  eq(tb_analyze, true)
-  eq(trail_block, 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1')
-
-  -- Escape strings with escaped quotes must not hide trailing statements or mutations
-  local esc_sql, esc_analyze, esc_err = explain.build_query(
-    'postgres',
-    "WITH s AS (SELECT E'\\'' AS v), d AS (DELETE FROM orders RETURNING id) SELECT * FROM d;"
-  )
-  eq(esc_err, nil)
-  eq(esc_analyze, false)
-  eq(
-    esc_sql,
-    "EXPLAIN (FORMAT JSON) WITH s AS (SELECT E'\\'' AS v), d AS (DELETE FROM orders RETURNING id) SELECT * FROM d"
-  )
-
-  -- SELECT INTO defaults to estimate-only unless opts.analyze is explicitly set
-  local into_sql, into_analyze, into_err =
-    explain.build_query('postgres', 'SELECT * INTO orders_copy FROM orders;')
-  eq(into_err, nil)
-  eq(into_analyze, false)
-  eq(into_sql, 'EXPLAIN (FORMAT JSON) SELECT * INTO orders_copy FROM orders')
-
-  local crdb, _, crdb_err = explain.build_query('cockroachdb', 'SELECT 1')
-  eq(crdb, nil)
-  eq(crdb_err ~= nil, true)
-
-  local bad, _, bad_err = explain.build_query('redis', 'GET foo')
-  eq(bad, nil)
-  eq(bad_err ~= nil, true)
-end
-
-T['extracts the statement containing the cursor line without splitting quoted semicolons'] = function()
-  local lines = {
-    "SELECT 'a;b';",
-    '',
-    'SELECT * -- ; not a terminator',
-    'FROM orders;',
-    'SELECT 3;',
-  }
-  eq(explain.statement_at_line(lines, 1), "SELECT 'a;b';")
-  eq(explain.statement_at_line(lines, 3), 'SELECT * -- ; not a terminator\nFROM orders;')
-  eq(explain.statement_at_line(lines, 5), 'SELECT 3;')
-end
-
 T['enriches plan nodes with exclusive time, cost, buffers, and flags'] = function()
   local doc = sample_plan()
   local root = doc[1].Plan
@@ -236,7 +135,7 @@ T['renders operator tree, supports jump, fold, yank, and close'] = function()
   eq(explain.state(), nil)
 end
 
-T['runs silently via RPC without opening result grid or overwriting state.call'] = function()
+T['uses a separate RPC and event without opening the grid or overwriting state.call'] = function()
   local doc = sample_plan()
   local raw = vim.json.encode(doc)
   local prev_call = { call_id = 99, state = 'done', sql = 'SELECT 42' }
@@ -244,7 +143,7 @@ T['runs silently via RPC without opening result grid or overwriting state.call']
 
   local result_rendered = false
   local history_appended = false
-  local rpc_methods = {}
+  local methods = {}
 
   helpers.stub(result, 'render', function()
     result_rendered = true
@@ -253,49 +152,41 @@ T['runs silently via RPC without opening result grid or overwriting state.call']
     history_appended = true
   end)
   helpers.stub(rpc, 'request', function(method, args)
-    table.insert(rpc_methods, { method = method, args = args })
-    if method == 'execute' then
-      return 101, nil
-    elseif method == 'rows' then
-      return { rows = { { raw } } }, nil
-    end
-    return nil, 'unexpected'
+    table.insert(methods, { method = method, args = args })
+    return 101, nil
   end)
 
   local cid = explain.run({ id = 1, name = 'pg', dialect = 'postgres' }, 'SELECT * FROM orders')
   eq(cid, 101)
-  eq(rpc_methods[1].method, 'execute')
-
-  -- Deliver executing and done events through events.on_call
-  events.on_call({ call_id = 101, conn_id = 1, state = 'executing' })
-  events.on_call({ call_id = 101, conn_id = 1, state = 'done', rows = 1 })
-
-  vim.wait(1000, function()
-    return explain.state() ~= nil
-  end)
+  eq(methods, {
+    { method = 'explain', args = { conn_id = 1, sql = 'SELECT * FROM orders', analyze = false } },
+  })
+  explain.on_done({
+    call_id = 101,
+    conn_id = 1,
+    raw = raw,
+    format = 'postgres',
+    engine = 'PostgreSQL',
+    sql = 'SELECT * FROM orders',
+    analyze = false,
+  })
 
   eq(result_rendered, false)
   eq(history_appended, false)
   eq(state.call, prev_call)
   eq(explain.state() ~= nil, true)
   eq(explain.active_call_id(), nil)
-  eq(rpc_methods[2].method, 'rows')
-  eq(rpc_methods[2].args.call_id, 101)
+  eq(#methods, 1)
 end
 
 T['routes query.cancel() to an in-flight silent EXPLAIN and guards invalidate()'] = function()
   local cancelled_id = nil
-  local rows_called = false
-
   helpers.stub(rpc, 'request', function(method, args)
-    if method == 'execute' then
+    if method == 'explain' then
       return 202, nil
     elseif method == 'cancel' then
       cancelled_id = args.call_id
       return true, nil
-    elseif method == 'rows' then
-      rows_called = true
-      return { rows = {} }, nil
     end
     return nil, nil
   end)
@@ -308,13 +199,12 @@ T['routes query.cancel() to an in-flight silent EXPLAIN and guards invalidate()'
   eq(require('sqmeow.api.query').cancel(), true)
   eq(cancelled_id, 202)
 
-  -- Queued done callback dropped if invalidate() runs before scheduled rows fetch
-  events.on_call({ call_id = 202, conn_id = 1, state = 'done', rows = 1 })
   explain.invalidate()
-  vim.wait(100, function()
-    return rows_called
-  end)
-  eq(rows_called, false)
+  explain.run({ id = 2, name = 'new engine', dialect = 'postgres' }, 'SELECT 2')
+  explain.on_done({ call_id = 202, conn_id = 1, raw = '{}', format = 'json', sql = 'SELECT 1' })
+  eq(explain.state(), nil)
+  eq(explain.active_call_id(), 202)
+  explain.on_done({ call_id = 202, conn_id = 2, cancelled = true })
   eq(explain.active_call_id(), nil)
 end
 
@@ -323,14 +213,12 @@ T['keeps remaining EXPLAIN calls reachable by cancellation when a newer one comp
   local cancelled_id = nil
 
   helpers.stub(rpc, 'request', function(method, args)
-    if method == 'execute' then
+    if method == 'explain' then
       next_id = next_id + 1
       return next_id, nil
     elseif method == 'cancel' then
       cancelled_id = args.call_id
       return true, nil
-    elseif method == 'rows' then
-      return { rows = {} }, nil
     end
     return nil, nil
   end)
@@ -342,14 +230,32 @@ T['keeps remaining EXPLAIN calls reachable by cancellation when a newer one comp
   eq(explain.active_call_id(), 302)
 
   -- When the newer call finishes, active_call_id falls back to the still-pending first call
-  events.on_call({ call_id = 302, conn_id = 2, state = 'done', rows = 0 })
+  explain.on_done({ call_id = 302, conn_id = 2, cancelled = true })
   eq(explain.active_call_id(), 301)
   eq(require('sqmeow.api.query').cancel(), true)
   eq(cancelled_id, 301)
 
   -- Clearing the last pending call sets active_call_id to nil
-  events.on_call({ call_id = 301, conn_id = 1, state = 'cancelled' })
+  explain.on_done({ call_id = 301, conn_id = 1, cancelled = true })
   eq(explain.active_call_id(), nil)
+end
+
+T['renders SQLite parent-child relationships even when a child row arrives first'] = function()
+  helpers.stub(rpc, 'request', function()
+    return 401, nil
+  end)
+  explain.run({ id = 1, name = 'local', dialect = 'sqlite' }, 'SELECT 1')
+  explain.on_done({
+    call_id = 401,
+    conn_id = 1,
+    raw = '[{"id":2,"parent":1,"detail":"SCAN child"},{"id":1,"parent":0,"detail":"parent"}]',
+    format = 'sqlite',
+    engine = 'SQLite',
+    sql = 'SELECT 1',
+  })
+  local view = assert(explain.state())
+  eq(view.root.Plans[1].Plans[1]['Node Type'], 'SCAN child')
+  eq(view.metrics, false)
 end
 
 return T

@@ -213,7 +213,7 @@ pub struct QueryParameters {
 pub struct Session {
     connections: Mutex<HashMap<ConnId, Arc<Connection>>>,
     calls: Mutex<History>,
-    running: Mutex<HashMap<CallId, CancellationToken>>,
+    running: Arc<Mutex<HashMap<CallId, CancellationToken>>>,
     options: Mutex<Options>,
     next_call_id: AtomicU64,
     /// The rows the last applied inserts returned, by connection.
@@ -229,22 +229,22 @@ struct History {
 }
 
 /// A call registered as running, which stops being cancellable when dropped.
-pub struct RunningCall<'a> {
-    session: &'a Session,
+pub struct RunningCall {
+    running: Arc<Mutex<HashMap<CallId, CancellationToken>>>,
     id: CallId,
     token: CancellationToken,
 }
 
-impl RunningCall<'_> {
+impl RunningCall {
     /// The token a cancel trips.
     pub fn token(&self) -> CancellationToken {
         self.token.clone()
     }
 }
 
-impl Drop for RunningCall<'_> {
+impl Drop for RunningCall {
     fn drop(&mut self) {
-        if let Ok(mut running) = self.session.running.lock() {
+        if let Ok(mut running) = self.running.lock() {
             running.remove(&self.id);
         }
     }
@@ -318,14 +318,14 @@ impl Session {
     }
 
     /// Register a call that is about to run, until the returned guard drops.
-    pub fn begin_call(&self, id: CallId) -> RunningCall<'_> {
+    pub fn begin_call(&self, id: CallId) -> RunningCall {
         let token = CancellationToken::new();
         self.running
             .lock()
             .expect("running poisoned")
             .insert(id, token.clone());
         RunningCall {
-            session: self,
+            running: Arc::clone(&self.running),
             id,
             token,
         }

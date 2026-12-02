@@ -241,7 +241,7 @@ M.defaults = {
     { action = 'prev_operator', lhs = { 'k', '<S-Tab>' }, desc = 'Previous operator' },
     { action = 'details', lhs = { '<CR>', 'K', 'l' }, desc = 'Show operator details' },
     { action = 'toggle_fold', lhs = { 'za', 'h' }, desc = 'Fold or unfold this subtree' },
-    { action = 'yank_json', lhs = 'y', desc = 'Yank the raw EXPLAIN JSON' },
+    { action = 'yank_json', lhs = 'y', desc = 'Yank the raw execution plan' },
     { action = 'help', lhs = '?', desc = 'Show these mappings' },
     { action = 'close', lhs = { 'q', '<Esc>' }, desc = 'Close the execution plan' },
   },

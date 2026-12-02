@@ -92,10 +92,6 @@ end
 --- Handle a query changing state.
 ---@param payload table
 function M.on_call(payload)
-  if require('sqmeow.ui.explain').on_call(payload) then
-    return
-  end
-
   local state = require('sqmeow.core.state')
   local result = require('sqmeow.ui.result')
 
@@ -207,6 +203,9 @@ function M.ensure()
   local rpc = require('sqmeow.rpc.client')
   rpc.on('conn:state', M.on_connection)
   rpc.on('call:state', M.on_call)
+  rpc.on('explain:done', function(payload)
+    require('sqmeow.ui.explain').on_done(payload)
+  end)
   rpc.on('schema:nodes', M.on_nodes)
   rpc.on('routine:done', function(payload)
     vim.schedule(function()
