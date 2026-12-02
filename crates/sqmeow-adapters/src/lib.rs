@@ -12,6 +12,7 @@
 mod clickhouse;
 mod conn;
 mod duckdb;
+mod explain;
 mod mongodb;
 mod mssql;
 mod mysql;

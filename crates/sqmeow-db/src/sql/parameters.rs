@@ -295,7 +295,7 @@ fn parse(parameter: &Parameter, raw: &str) -> Result<Value, String> {
     }
 }
 
-fn tokens(dialect: Dialect, sql: &str) -> Result<Vec<TokenWithSpan>, String> {
+pub(super) fn tokens(dialect: Dialect, sql: &str) -> Result<Vec<TokenWithSpan>, String> {
     tokenizer(dialect, sql)
         .tokenize_with_location()
         .map_err(|error| error.to_string())

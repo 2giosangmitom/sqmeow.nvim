@@ -32,6 +32,7 @@ for _, name in ipairs({
   'conn:state',
   'call:state',
   'call:view',
+  'explain:done',
   'schema:nodes',
   'structure:done',
   'relationships:done',

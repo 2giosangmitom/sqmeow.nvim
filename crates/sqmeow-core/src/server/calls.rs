@@ -892,7 +892,7 @@ impl Core {
 }
 
 /// The statements a buffer holds, or only the one at `line`.
-fn chosen(
+pub(super) fn chosen(
     dialect: Dialect,
     source: &str,
     line: Option<usize>,

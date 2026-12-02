@@ -52,6 +52,7 @@ pub struct PostgresAdapter {
     execution: tokio::sync::Mutex<()>,
     /// The CockroachDB session behind the pool's one connection, which it cancels by instead.
     cockroach_session: Arc<Mutex<Option<String>>>,
+    cockroach: bool,
     /// Whether a read-only connection's server keeps the session read-only; some servers that
     /// speak the protocol ignore or refuse the setting, leaving only the engine's check.
     read_only_session: Arc<AtomicBool>,
@@ -71,7 +72,8 @@ impl PostgresAdapter {
             .await
             .map_err(native::connect_error)?
             .get::<_, String>(0);
-        if version.starts_with("CockroachDB") {
+        let cockroach = version.starts_with("CockroachDB");
+        if cockroach {
             let rows = pool
                 .client()
                 .await?
@@ -96,6 +98,7 @@ impl PostgresAdapter {
             options,
             execution: tokio::sync::Mutex::new(()),
             cockroach_session,
+            cockroach,
             read_only_session,
         })
     }
@@ -926,6 +929,31 @@ impl Adapter for PostgresAdapter {
     ) -> Result<ResultSet> {
         self.run(statement, statement, Some(values), max_rows, &cancel)
             .await
+    }
+
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        use crate::explain::{PLAN_ROWS, QUERIES_AND_DML, column, query_body};
+        query_body(statement, QUERIES_AND_DML)?;
+        let (engine, format, prefix) = match (self.cockroach, analyze) {
+            (true, false) => ("CockroachDB", "text", "EXPLAIN "),
+            (true, true) => ("CockroachDB", "text", "EXPLAIN ANALYZE "),
+            (false, false) => ("PostgreSQL", "postgres", "EXPLAIN (FORMAT JSON) "),
+            (false, true) => (
+                "PostgreSQL",
+                "postgres",
+                "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ",
+            ),
+        };
+        let sql = format!("{prefix}{statement}");
+        // An extended-protocol Parse accepts only one statement, even when the
+        // server has session-specific quoting rules that differ from our lexer.
+        let plan = self.run(&sql, &sql, Some(&[]), PLAN_ROWS, &cancel).await?;
+        column(engine, format, &plan, 0)
     }
 
     async fn execute_wrapped(

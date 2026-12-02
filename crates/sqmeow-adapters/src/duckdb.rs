@@ -254,6 +254,25 @@ impl DuckDbAdapter {
 
 #[async_trait::async_trait]
 impl Adapter for DuckDbAdapter {
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        use crate::explain::{PLAN_ROWS, QUERIES_AND_DML, column, query_body};
+        query_body(statement, QUERIES_AND_DML)?;
+        let (prefix, format) = if analyze {
+            ("EXPLAIN ANALYZE", "text")
+        } else {
+            ("EXPLAIN (FORMAT JSON)", "json")
+        };
+        let result = self
+            .execute(&format!("{prefix} {statement}"), PLAN_ROWS, cancel)
+            .await?;
+        column("DuckDB", format, &result, 1)
+    }
+
     fn dialect(&self) -> Dialect {
         Dialect::DuckDb
     }

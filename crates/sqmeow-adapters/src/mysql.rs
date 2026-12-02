@@ -353,6 +353,70 @@ impl Adapter for MySqlAdapter {
         Dialect::MySql
     }
 
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        use crate::explain::{PLAN_ROWS, QUERIES_AND_DML, column, query_body};
+        query_body(statement, QUERIES_AND_DML)?;
+        let (version, database) = {
+            let mut slot = tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(Error::Cancelled),
+                slot = self.pool.lock() => slot,
+            };
+            let client = slot
+                .as_mut()
+                .ok_or_else(|| Error::driver("connection is closed"))?;
+            // Drain the metadata query before releasing the live session.
+            client
+                .query_first::<(String, Option<String>), _>("SELECT VERSION(), DATABASE()")
+                .await
+                .map_err(Error::driver)?
+                .ok_or_else(|| Error::driver("could not determine the current MySQL database"))?
+        };
+        let mariadb = version.contains("MariaDB");
+        let engine = if mariadb { "MariaDB" } else { "MySQL" };
+        let (prefix, format) = match (mariadb, analyze) {
+            (true, true) => ("ANALYZE FORMAT=JSON", "json"),
+            (false, true) => ("EXPLAIN ANALYZE", "text"),
+            (_, false) => ("EXPLAIN FORMAT=JSON", "json"),
+        };
+        let sql = format!("{prefix} {statement}");
+        if analyze {
+            let result = self.execute_bound(&sql, &[], PLAN_ROWS, cancel).await?;
+            return column(engine, format, &result, 0);
+        }
+        // The MySQL optimizer can invoke stored functions even for an estimate.
+        // Use a disposable read-only session so that cannot modify persistent
+        // tables or interfere with the user's transaction.
+        let work = async {
+            let options =
+                mysql_async::OptsBuilder::from_opts(self.options.clone()).db_name(database);
+            let mut client = native::connect(options.into(), self.preferred_tls)
+                .await
+                .map_err(Error::driver)?;
+            client
+                .query_drop("START TRANSACTION READ ONLY")
+                .await
+                .map_err(Error::driver)?;
+            let outcome =
+                native::execute(&mut client, &sql, Some(&[]), PLAN_ROWS, &cancel, "").await;
+            let _ = client.disconnect().await;
+            let (result, _) = outcome?
+                .pop()
+                .ok_or_else(|| Error::driver("the server returned no plan"))?;
+            column(engine, format, &result, 0)
+        };
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(Error::Cancelled),
+            result = work => result,
+        }
+    }
+
     async fn apply(
         &self,
         statements: &[String],

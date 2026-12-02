@@ -287,6 +287,28 @@ impl Adapter for SurrealAdapter {
         Dialect::SurrealDb
     }
 
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        crate::explain::query_body(statement, &["select"])?;
+        let modifier = if analyze { "ANALYZE " } else { "" };
+        let sql = format!("EXPLAIN {modifier}FORMAT JSON ({statement}\n)");
+        let value = self
+            .run(
+                &cancel,
+                move |adapter| async move { adapter.one(&sql).await },
+            )
+            .await?;
+        Ok(sqmeow_db::adapter::ExplainPlan {
+            engine: "SurrealDB",
+            format: "json",
+            raw: serde_json::to_string_pretty(&value.into_json_value()).map_err(Error::driver)?,
+        })
+    }
+
     fn plan(&self, result: &ResultSet, changes: &Changes) -> Result<Vec<String>> {
         plan(result, changes)
     }

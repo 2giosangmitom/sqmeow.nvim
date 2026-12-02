@@ -749,6 +749,41 @@ impl Adapter for OracleAdapter {
         Dialect::Oracle
     }
 
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        use crate::explain::{QUERIES_AND_DML, estimated_only, query_body};
+        estimated_only(analyze, "Oracle")?;
+        query_body(statement, QUERIES_AND_DML)?;
+        static NEXT_PLAN: AtomicU64 = AtomicU64::new(0);
+        let id = format!(
+            "SQM_{:08X}_{:016X}",
+            std::process::id(),
+            NEXT_PLAN.fetch_add(1, Ordering::Relaxed)
+        );
+        let sql =
+            format!("EXPLAIN PLAN SET STATEMENT_ID = '{id}' INTO SYS.PLAN_TABLE$ FOR {statement}");
+        self.run(&cancel, move |connection| {
+            // Use the built-in temporary plan table and preserve any user
+            // transaction. Never commit as part of planning.
+            connection.execute(format!("SAVEPOINT {id}").as_str(), &[]).map_err(Error::driver)?;
+            let outcome = (|| {
+                connection.execute(sql.as_str(), &[]).map_err(Error::driver)?;
+                Self::query_bound(
+                    connection,
+                    "SELECT plan_table_output FROM TABLE(SYS.DBMS_XPLAN.DISPLAY('SYS.PLAN_TABLE$', :1, 'TYPICAL'))",
+                    std::slice::from_ref(&id),
+                    |row| row.get::<String>(0).map_err(Error::driver),
+                )
+            })();
+            connection.execute(format!("ROLLBACK TO SAVEPOINT {id}").as_str(), &[]).map_err(Error::driver)?;
+            Ok(sqmeow_db::adapter::ExplainPlan { engine: "Oracle", format: "text", raw: outcome?.join("\n") })
+        }).await
+    }
+
     async fn execute(
         &self,
         statement: &str,

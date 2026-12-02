@@ -121,6 +121,41 @@ impl Adapter for SqliteAdapter {
         Dialect::Sqlite
     }
 
+    async fn explain(
+        &self,
+        statement: &str,
+        analyze: bool,
+        cancel: CancellationToken,
+    ) -> Result<sqmeow_db::adapter::ExplainPlan> {
+        use crate::explain::{PLAN_ROWS, QUERIES_AND_DML, estimated_only, query_body};
+        estimated_only(analyze, "SQLite")?;
+        query_body(statement, QUERIES_AND_DML)?;
+        let result = self
+            .execute(
+                &format!("EXPLAIN QUERY PLAN {statement}"),
+                PLAN_ROWS,
+                cancel,
+            )
+            .await?;
+        if result.is_truncated() {
+            return Err(Error::driver(format!("the plan exceeds {PLAN_ROWS} rows")));
+        }
+        let rows = (0..result.row_count())
+            .map(|row| {
+                let id = result.cell(row, 0)?.text("").parse::<i64>().ok()?;
+                let parent = result.cell(row, 1)?.text("").parse::<i64>().ok()?;
+                let detail = result.cell(row, 3)?.text("").into_owned();
+                Some(serde_json::json!({ "id": id, "parent": parent, "detail": detail }))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| Error::driver("SQLite returned an invalid plan row"))?;
+        Ok(sqmeow_db::adapter::ExplainPlan {
+            engine: "SQLite",
+            format: "sqlite",
+            raw: serde_json::to_string_pretty(&rows).map_err(Error::driver)?,
+        })
+    }
+
     async fn execute(
         &self,
         statement: &str,

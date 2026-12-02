@@ -182,6 +182,7 @@ function M.on_engine_restart()
   require('sqmeow.ui.relationships').close()
   require('sqmeow.core.schema').reset()
   require('sqmeow.ui.erd').invalidate()
+  require('sqmeow.ui.explain').invalidate()
   require('sqmeow.ui.result').forget()
 end
 
@@ -189,6 +190,7 @@ end
 function M.on_engine_stop()
   require('sqmeow.core.schema').reset('engine stopped')
   require('sqmeow.ui.erd').invalidate()
+  require('sqmeow.ui.explain').invalidate()
 end
 
 --- Subscribe to engine events. Safe to call repeatedly.
@@ -201,6 +203,9 @@ function M.ensure()
   local rpc = require('sqmeow.rpc.client')
   rpc.on('conn:state', M.on_connection)
   rpc.on('call:state', M.on_call)
+  rpc.on('explain:done', function(payload)
+    require('sqmeow.ui.explain').on_done(payload)
+  end)
   rpc.on('schema:nodes', M.on_nodes)
   rpc.on('routine:done', function(payload)
     vim.schedule(function()
