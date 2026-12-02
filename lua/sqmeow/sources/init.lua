@@ -28,10 +28,10 @@ local reported = {}
 local function report(problems)
   local current = {}
   for _, problem in ipairs(problems) do
-    current[problem] = true
-    if not reported[problem] then
+    if not reported[problem] and not current[problem] then
       require('sqmeow.core.utils').notify(problem, vim.log.levels.WARN)
     end
+    current[problem] = true
   end
   reported = current
 end
