@@ -20,6 +20,22 @@ M.builtin = {
   project = require('sqmeow.sources.project'),
 }
 
+local reported = {}
+
+--- Warn about each problem once. The drawer reloads sources on every redraw.
+--- A problem that goes away and comes back is reported again.
+---@param problems string[]
+local function report(problems)
+  local current = {}
+  for _, problem in ipairs(problems) do
+    if not reported[problem] and not current[problem] then
+      require('sqmeow.core.utils').notify(problem, vim.log.levels.WARN)
+    end
+    current[problem] = true
+  end
+  reported = current
+end
+
 local function valid(entry)
   return type(entry) == 'table'
     and type(entry.name) == 'string'
@@ -31,6 +47,7 @@ end
 --- Read project definitions, then saved connections. Both sources are always enabled.
 --- The first valid entry for a name wins. Invalid entries and source failures
 --- are collected as problems without discarding entries from other sources.
+--- New problems are also shown as a warning.
 ---@return sqmeow.ConnectionSpec[] connections In source order, names unique.
 ---@return string[] problems Everything that went wrong.
 function M.load()
@@ -70,6 +87,7 @@ function M.load()
     end
   end
 
+  report(problems)
   return connections, problems
 end
 

@@ -320,6 +320,27 @@ T['reports invalid configs with the file path']['rejects'] = function(contents, 
   helpers.contains(problems[1], message)
 end
 
+T['warns about an invalid config once until it changes'] = function()
+  local warnings = {}
+  helpers.stub(vim, 'notify', function(message, level)
+    if level == vim.log.levels.WARN then
+      table.insert(warnings, message)
+    end
+  end)
+
+  write('[dev]\nurl = "sqlite::memory:"\ntype = "sqlite"')
+  sources.load()
+  sources.load()
+  eq(#warnings, 1)
+  helpers.contains(warnings[1], 'cannot be combined')
+
+  write('[dev]\nurl = "sqlite::memory:"')
+  sources.load()
+  write('[dev]\nurl = "sqlite::memory:"\ntype = "sqlite"')
+  sources.load()
+  eq(#warnings, 2)
+end
+
 T['does not include password source lines in parse errors'] = function()
   write('[dev]\ntype = "postgres"\npassword = "private-secret" trailing')
   local _, problems = sources.load()

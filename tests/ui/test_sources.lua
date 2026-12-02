@@ -318,6 +318,19 @@ T['combining']['reports an entry missing a url'] = function()
   eq(#problems, 1)
 end
 
+T['combining']['warns once about the same problem in one load'] = function()
+  sources.load()
+  local warnings = 0
+  helpers.stub(vim, 'notify', function()
+    warnings = warnings + 1
+  end)
+  helpers.writefile(scratch, { '[{},{}]' })
+
+  local _, problems = sources.load()
+  eq(#problems, 2)
+  eq(warnings, 1)
+end
+
 T['combining']['finds one connection by name'] = function()
   save('dev', 'sqlite://dev.db')
   only_file()
