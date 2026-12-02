@@ -150,6 +150,16 @@ end
 T['bind ties a buffer to a connection it can find, and none unties it'] = function()
   saved_ci()
   helpers.stub(require('sqmeow.ui.editor'), 'update_winbar', function() end)
+  local changes = {}
+  local autocmd = vim.api.nvim_create_autocmd('User', {
+    pattern = 'SqmeowConnectionChanged',
+    callback = function(event)
+      table.insert(changes, event.data.connection or 'none')
+    end,
+  })
+  MiniTest.finally(function()
+    vim.api.nvim_del_autocmd(autocmd)
+  end)
 
   vim.cmd('Sqmeow bind nowhere')
   eq(vim.b.sqmeow_connection, nil)
@@ -158,6 +168,7 @@ T['bind ties a buffer to a connection it can find, and none unties it'] = functi
   vim.cmd('Sqmeow bind')
   vim.cmd('Sqmeow bind none')
   eq(vim.b.sqmeow_connection, nil)
+  eq(changes, { 'ci', 'none' })
 end
 
 T['log clear forgets the query log'] = function()

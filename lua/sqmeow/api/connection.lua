@@ -298,7 +298,7 @@ function M.use(id)
     return nil
   end
 
-  state.current = id
+  state.set_current(id)
   require('sqmeow.ui.result').update_winbar(state.call)
   require('sqmeow.ui.editor').update_winbar()
   return connection

@@ -279,6 +279,21 @@ error otherwise; it never quietly runs somewhere else. An unpinned buffer
 follows the active connection and fails with a reminder when none is set.
 From Lua, resolve the same logic with |sqmeow.api.connection.target()|.
 
+*SqmeowConnectionChanged*
+A |User| autocommand fires when a buffer's pin or the active connection
+changes, so other plugins can follow along. `data.buf` is the buffer, or
+nil when the active connection changed. `data.connection` is the name, or
+nil when it was removed. `data.dialect` is set when that connection is
+open. The event omits the URL to avoid exposing credentials through its
+payload. >lua
+  vim.api.nvim_create_autocmd('User', {
+    pattern = 'SqmeowConnectionChanged',
+    callback = function(event)
+      local buf, name = event.data.buf, event.data.connection
+    end,
+  })
+<
+
 ------------------------------------------------------------------------------
                                                                 *sqmeow-queries*
 Query and result workflow ~
