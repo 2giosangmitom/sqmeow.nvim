@@ -294,7 +294,7 @@ M.subcommands = {
       local name = args[1]
 
       if name == 'none' then
-        vim.b.sqmeow_connection = nil
+        require('sqmeow.core.state').bind(0, nil)
         require('sqmeow.ui.editor').update_winbar()
         return notify('this buffer follows the active connection again')
       end
@@ -314,7 +314,7 @@ M.subcommands = {
         return notify(('there is no connection called `%s`'):format(name), vim.log.levels.WARN)
       end
 
-      vim.b.sqmeow_connection = name
+      require('sqmeow.core.state').bind(0, name)
       require('sqmeow.ui.editor').update_winbar()
       notify(('this buffer runs on %s'):format(name))
     end,

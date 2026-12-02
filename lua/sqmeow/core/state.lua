@@ -110,13 +110,49 @@ function M.next_connection_id()
   return next_id
 end
 
+---@param buf integer|nil
+---@param name string|nil
+local function changed(buf, name)
+  local connection = name and M.connection_by_name(name)
+  vim.api.nvim_exec_autocmds('User', {
+    pattern = 'SqmeowConnectionChanged',
+    modeline = false,
+    data = { buf = buf, connection = name, dialect = connection and connection.dialect },
+  })
+end
+
+--- Make a connection the active one, telling listeners when it changes.
+---@param id integer|nil
+function M.set_current(id)
+  if M.current == id then
+    return
+  end
+  M.current = id
+  local connection = M.current_connection()
+  changed(nil, connection and connection.name)
+end
+
+--- Pin a buffer to a connection by name, or unpin it with nil, telling listeners when it changes.
+---@param buf integer
+---@param name string|nil
+function M.bind(buf, name)
+  if buf == 0 then
+    buf = vim.api.nvim_get_current_buf()
+  end
+  if vim.b[buf].sqmeow_connection == name then
+    return
+  end
+  vim.b[buf].sqmeow_connection = name
+  changed(buf, name)
+end
+
 --- Record a connection the plugin has asked the engine to open.
 ---@param connection sqmeow.Connection
 ---@return sqmeow.Connection
 function M.add_connection(connection)
   M.connections[connection.id] = connection
   if not M.current then
-    M.current = connection.id
+    M.set_current(connection.id)
   end
   return connection
 end
@@ -135,11 +171,7 @@ function M.remove_connection(id)
     return
   end
 
-  M.current = nil
-  for other in pairs(M.connections) do
-    M.current = other
-    break
-  end
+  M.set_current((next(M.connections)))
 end
 
 --- The active connection.
@@ -201,7 +233,7 @@ function M.reset()
   end
   M.connections = {}
   M.failures = {}
-  M.current = nil
+  M.set_current(nil)
   M.call = nil
   M.calls = {}
   next_id = 0

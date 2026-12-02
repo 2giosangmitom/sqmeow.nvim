@@ -64,7 +64,7 @@ function M.restore()
     local open = state.connection_by_name(name)
     local id = open and open.id or require('sqmeow.api.connection').connect_named(name)
     if id and name == session.current then
-      state.current = id
+      state.set_current(id)
     end
     if open and open.state == 'connected' then
       M.connected(open)

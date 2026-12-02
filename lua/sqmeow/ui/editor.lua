@@ -435,7 +435,7 @@ end
 function M.attach(target, connection)
   require('sqmeow.keymap').apply('editor', target, M.actions)
   vim.b[target].sqmeow_editor = true
-  vim.b[target].sqmeow_connection = connection
+  require('sqmeow.core.state').bind(target, connection)
   M.update_winbar()
 end
 
@@ -446,7 +446,7 @@ function M.rebind(target, connection)
   if not target or not vim.api.nvim_buf_is_valid(target) then
     return false
   end
-  vim.b[target].sqmeow_connection = connection
+  require('sqmeow.core.state').bind(target, connection)
   M.update_winbar()
   return true
 end
