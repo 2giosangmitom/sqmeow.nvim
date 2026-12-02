@@ -49,13 +49,13 @@ redis = { version = "1.8", default-features = false, features = [
 ] }
 mongodb = "3.9"
 duckdb = { version = "1.20000", features = ["chrono"] }
-scylla = { version = "1.9", features = [
+scylla = { version = "1.10", features = [
   "chrono-04",
   "bigdecimal-04",
   "num-bigint-04",
   "rustls-023",
 ] }
-surrealdb = { version = "3.3", default-features = false, features = ["protocol-ws", "rustls"] }
+surrealdb = { version = "4.0", default-features = false, features = ["protocol-ws", "rustls"] }
 clickhouse = { version = "0.15", default-features = false, features = [
   "rustls-tls-ring",
   "rustls-tls-native-roots",

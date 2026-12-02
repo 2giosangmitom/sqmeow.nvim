@@ -27,7 +27,7 @@ use surrealdb::Surreal;
 use surrealdb::engine::remote::ws::{Client, Ws, Wss};
 use surrealdb::opt::Config;
 use surrealdb::opt::auth::{Database, Namespace, Root};
-use surrealdb::types::{Number, SurrealValue, ToSql, Value};
+use surrealdb::types::{Number, NumberKind, SurrealValue, ToSql, Value, Wide};
 use tokio_util::sync::CancellationToken;
 
 const DEFAULT_PORT: u16 = 8000;
@@ -887,15 +887,24 @@ fn shared_kind<'a>(values: impl Iterator<Item = &'a Value>) -> &'static str {
     crate::shared_kind(values.filter(|value| !value.is_nullish()).map(type_name))
 }
 
-/// A value's type, spelled the way SurrealQL spells it.
+/// A value's type, with numeric widths grouped into the grid's numeric families.
 fn type_name(value: &Value) -> &'static str {
     match value {
         Value::None => "none",
         Value::Null => "null",
         Value::Bool(_) => "bool",
-        Value::Number(Number::Int(_)) => "int",
-        Value::Number(Number::Float(_)) => "float",
-        Value::Number(Number::Decimal(_)) => "decimal",
+        Value::Number(number) => match number.number_kind() {
+            NumberKind::Int
+            | NumberKind::I8
+            | NumberKind::I16
+            | NumberKind::I32
+            | NumberKind::U8
+            | NumberKind::U16
+            | NumberKind::U32
+            | NumberKind::U64 => "int",
+            NumberKind::Float | NumberKind::F16 | NumberKind::F32 => "float",
+            NumberKind::Decimal | NumberKind::BigDecimal => "decimal",
+        },
         Value::String(_) => "string",
         Value::Bytes(_) => "bytes",
         Value::Duration(_) => "duration",
@@ -910,6 +919,10 @@ fn type_name(value: &Value) -> &'static str {
         Value::Array(_) => "array",
         Value::Object(_) => "object",
         Value::Set(_) => "set",
+        Value::Date(_) => "date",
+        Value::Time(_) => "time",
+        Value::Timestamp(_) => "timestamp",
+        Value::Interval(_) => "interval",
     }
 }
 
@@ -957,12 +970,18 @@ fn cell(value: Value) -> Cell {
     match value {
         Value::None | Value::Null => Cell::Null,
         Value::Bool(flag) => Cell::Bool(flag),
-        Value::Number(Number::Int(number)) => Cell::Int(number),
-        Value::Number(Number::Float(number)) => Cell::Float(number),
-        Value::Number(Number::Decimal(number)) => Cell::Decimal(number.to_string()),
+        Value::Number(number) => match number.wide() {
+            Wide::Int(number) => Cell::Int(number),
+            Wide::Float(number) => Cell::Float(number),
+            Wide::Decimal(number) => Cell::Decimal(number.to_string()),
+            Wide::BigDecimal(number) => Cell::Decimal(number.to_string()),
+        },
         Value::String(text) => Cell::Text(text),
         Value::Bytes(bytes) => Cell::bytes(&bytes.into_inner()),
         Value::Datetime(at) => Cell::Timestamp(at.into_inner().to_rfc3339()),
+        Value::Date(date) => Cell::Date(date.to_string()),
+        Value::Time(time) => Cell::Time(time.to_string()),
+        Value::Timestamp(at) => Cell::Timestamp(at.to_string()),
         Value::Uuid(id) => Cell::Uuid(id.to_string()),
         Value::Duration(duration) => Cell::Text(duration.to_string()),
         // As SurrealQL, which is also what finds the record again.
