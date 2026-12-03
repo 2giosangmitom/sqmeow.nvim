@@ -20,7 +20,9 @@ use super::{Core, Started, params};
 use crate::server::archive;
 use crate::server::args::Args;
 use crate::server::payload::{map, optional, strings};
-use crate::server::session::{Call, CallId, ConnId, Connection, QueryParameters, View};
+use crate::server::session::{
+    Call, CallId, ConnId, Connection, QueryParameters, RunningCall, View,
+};
 use tokio_util::sync::CancellationToken;
 
 struct Run {
@@ -335,9 +337,12 @@ impl Core {
         // After applying edits, rows the inserts returned are shown even where the query leaves them out.
         let inserted = args.opt_bool("inserted").unwrap_or(false);
         let call_id = self.session.next_call_id();
+        // Register before acknowledgment so immediate cancellation also works.
+        let running = self.session.begin_call(call_id);
         let work = self.run(
             call_id,
             connection,
+            running,
             Run {
                 statements,
                 bound,
@@ -364,7 +369,13 @@ impl Core {
     }
 
     /// Run statements, or the one query `wrapped` filters.
-    async fn run(self: Arc<Self>, call_id: CallId, connection: Arc<Connection>, run: Run) {
+    async fn run(
+        self: Arc<Self>,
+        call_id: CallId,
+        connection: Arc<Connection>,
+        running: RunningCall,
+        run: Run,
+    ) {
         let Run {
             statements,
             bound,
@@ -375,7 +386,6 @@ impl Core {
         } = run;
         let conn_id = connection.id;
         let options = self.session.options();
-        let running = self.session.begin_call(call_id);
         let started = Instant::now();
         let deadline = Deadline::start(running.token(), options.timeout_ms);
 

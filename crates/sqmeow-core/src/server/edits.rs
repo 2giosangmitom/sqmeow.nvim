@@ -63,12 +63,13 @@ impl Core {
             return Err(read_only(&connection.name));
         }
 
+        // Register before acknowledgment so immediate cancellation also works.
+        let running = self.session.begin_call(call_id);
         let work = async move {
             let mut payload = vec![
                 ("conn_id", Value::from(conn_id)),
                 ("statements", Value::from(statements.len() as u64)),
             ];
-            let running = self.session.begin_call(call_id);
             let timeout_ms = self.session.options().timeout_ms;
             let deadline = Deadline::start(running.token(), timeout_ms);
             let outcome = connection.backend.apply(&statements, running.token()).await;
