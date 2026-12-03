@@ -130,6 +130,14 @@ function M.on_call(payload)
     require('sqmeow.ui.editor').update_winbar()
   end
 
+  -- Absent when the adapter cannot tell, or the call ran nothing, like a restored result.
+  if connection and payload.transaction then
+    local now = payload.transaction ~= 'idle' and payload.transaction or nil
+    if state.set_transaction(connection, now) then
+      require('sqmeow.ui.editor').update_winbar()
+    end
+  end
+
   result.render(state.call)
 
   if payload.state ~= 'executing' then

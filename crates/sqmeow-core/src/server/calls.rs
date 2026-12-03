@@ -489,6 +489,7 @@ impl Core {
                     if lost {
                         payload.push(("lost", Value::from(true)));
                     }
+                    payload.extend(transaction(&connection));
                     if !kept.is_empty() {
                         let stored = self.session.store_run(kept);
                         for (index, path) in saves {
@@ -531,6 +532,7 @@ impl Core {
         if let Some(database) = connection.backend.database() {
             payload.push(("current_database", Value::from(database)));
         }
+        payload.extend(transaction(&connection));
         if completed.len() > 1 {
             let mut current = payload.clone();
             current.push(("state", Value::from("done")));
@@ -956,6 +958,14 @@ fn elapsed(started: Instant) -> Vec<(&'static str, Value)> {
         "elapsed_ms",
         Value::from(started.elapsed().as_millis() as u64),
     )]
+}
+
+/// Whether a call left a transaction open, absent when the adapter cannot tell.
+fn transaction(connection: &Connection) -> Option<(&'static str, Value)> {
+    connection
+        .backend
+        .transaction()
+        .map(|transaction| ("transaction", Value::from(transaction.name())))
 }
 
 #[cfg(test)]

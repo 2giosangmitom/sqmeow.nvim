@@ -24,6 +24,26 @@ pub struct ExplainPlan {
     pub raw: String,
 }
 
+/// Whether the session that runs the user's statements is inside a transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transaction {
+    Idle,
+    Open,
+    /// A statement failed inside it, so the database refuses everything but a rollback.
+    Failed,
+}
+
+impl Transaction {
+    /// Returns the name the editor receives.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Open => "open",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// Query language and database family a connection speaks, including non-SQL backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
@@ -291,6 +311,11 @@ pub trait Adapter: Send + Sync {
 
     /// Returns the database MongoDB commands or SurrealDB queries run on.
     fn database(&self) -> Option<String> {
+        None
+    }
+
+    /// Whether the last statement left a transaction open, or `None` when the adapter cannot tell.
+    fn transaction(&self) -> Option<Transaction> {
         None
     }
 
