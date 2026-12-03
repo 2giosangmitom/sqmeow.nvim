@@ -183,10 +183,6 @@ T['the editor winbar shows a transaction the connection holds open'] = function(
   helpers.stub(result, 'render', function() end)
   helpers.stub(require('sqmeow.server.history'), 'append', function() end)
   helpers.stub(require('sqmeow.ui.drawer'), 'render', function() end)
-  local messages = {}
-  helpers.stub(vim, 'notify', function(message)
-    table.insert(messages, message)
-  end)
   local changes = {}
   local group = vim.api.nvim_create_augroup('sqmeow.test.transaction', { clear = true })
   MiniTest.finally(function()
@@ -232,11 +228,9 @@ T['the editor winbar shows a transaction the connection holds open'] = function(
   on_call({ call_id = 4, conn_id = 1, state = 'done', transaction = 'idle' })
   eq(vim.wo.winbar, '%#SqmeowWinbar# dev (postgres) %*')
   eq(view.status(buf).transaction, nil)
-  eq(messages, {})
 
   on_call({ call_id = 5, conn_id = 1, state = 'done', transaction = 'open' })
   on_call({ call_id = 6, conn_id = 1, state = 'error', error = 'gone', transaction = 'idle' })
-  eq(messages, { 'sqmeow: dev: the transaction was rolled back' })
 
   on_call({ call_id = 7, conn_id = 1, state = 'done', transaction = 'open' })
   state.remove_connection(1)

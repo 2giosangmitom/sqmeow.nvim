@@ -303,9 +303,7 @@ Each connection runs its statements on one session, so a `BEGIN` stays
 open across runs until `COMMIT` or `ROLLBACK`. While it is open, the
 scratchpad winbar adds `· in transaction` (`SqmeowWinbarTransaction`).
 After a statement fails inside it, the winbar shows `· transaction failed`
-(`SqmeowWinbarTransactionFailed`) until you roll back. A warning reports a
-transaction that ended without a `COMMIT` or `ROLLBACK`, such as after a
-lost connection or a cancel that could not clean up. Closing the
+(`SqmeowWinbarTransactionFailed`) until you roll back. Closing the
 connection or quitting Neovim rolls an open transaction back. Only
 PostgreSQL reports transactions so far.
 
