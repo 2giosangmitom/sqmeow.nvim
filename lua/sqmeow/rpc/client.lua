@@ -7,7 +7,7 @@
 local M = {}
 
 --- Plugin version, sent at handshake.
-M.version = '3.3.0' -- x-release-please-version
+M.version = '3.4.0' -- x-release-please-version
 
 ---@class sqmeow.EngineInfo
 ---@field core_version string
