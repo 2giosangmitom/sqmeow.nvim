@@ -462,7 +462,7 @@ function M.update_winbar()
   local cfg = require('sqmeow.config')
   local show = cfg.winbar('editor') and cfg.winbar('show_connection')
 
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
     local buf = vim.api.nvim_win_get_buf(win)
     -- Scratchpads, and any other buffer someone has tied to a connection with `:Sqmeow bind`.
     if M.is_scratchpad(buf) or vim.b[buf].sqmeow_connection then
