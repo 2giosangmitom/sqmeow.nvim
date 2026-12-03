@@ -336,6 +336,7 @@ local info = require("sqmeow.api.view").status()
 --   dialect = "postgres",
 --   database = nil,
 --   read_only = false,
+--   transaction = nil,       -- "open" | "failed" while a transaction is open
 --   role = "query",          -- "query" | "result" | "drawer" | "preview" | "alter" | "routine"
 --   state = "done",          -- "executing" | "done" | "error" | "cancelled"
 --   rows = 142,
@@ -353,7 +354,7 @@ local info = require("sqmeow.api.view").status()
 -- }
 ```
 
-`status()` returns `nil` outside database buffers. `staged_changes` counts edits across all open results, `column` is set only in the result grid, and `state`/row counts describe the call whose connection matches the buffer.
+`status()` returns `nil` outside database buffers. `transaction` is reported for PostgreSQL only, and `SqmeowTransactionChanged` fires when it changes. `staged_changes` counts edits across all open results, `column` is set only in the result grid, and `state`/row counts describe the call whose connection matches the buffer.
 
 </details>
 

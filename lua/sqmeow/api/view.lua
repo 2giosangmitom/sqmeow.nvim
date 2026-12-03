@@ -95,7 +95,8 @@ end
 --- Returns nil outside database buffers. `state` and the row counts describe
 --- the call whose connection matches the buffer, except in the result grid.
 --- `staged_changes` counts staged edits across all open results. A column is
---- present only in the result grid.
+--- present only in the result grid. `transaction` is set while the connection
+--- holds one open, see |sqmeow-transactions|.
 ---@param bufnr integer|nil Buffer handle; defaults to the current buffer.
 ---@return sqmeow.Status|nil status
 ---@usage >lua
@@ -141,6 +142,7 @@ function M.status(bufnr)
     dialect = conn and conn.dialect or nil,
     database = conn and (conn.current_database or conn.database) or nil,
     read_only = (conn and conn.read_only == true) or false,
+    transaction = conn and conn.transaction or nil,
     role = role,
     staged_changes = edit.count(),
     filtered = false,

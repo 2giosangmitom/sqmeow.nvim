@@ -14,6 +14,7 @@ use native as pg;
 use native::{Options, Session};
 use sqmeow_db::adapter::Adapter;
 use sqmeow_db::adapter::Dialect;
+use sqmeow_db::adapter::Transaction;
 use sqmeow_db::edit::Source;
 use sqmeow_db::edit::TableBinder;
 use sqmeow_db::edit::TableName;
@@ -56,6 +57,8 @@ pub struct PostgresAdapter {
     /// Whether a read-only connection's server keeps the session read-only; some servers that
     /// speak the protocol ignore or refuse the setting, leaving only the engine's check.
     read_only_session: Arc<AtomicBool>,
+    /// What the last run on `pool` left open, read while it still held `execution`.
+    transaction: Mutex<Option<Transaction>>,
 }
 
 impl PostgresAdapter {
@@ -100,6 +103,7 @@ impl PostgresAdapter {
             cockroach_session,
             cockroach,
             read_only_session,
+            transaction: Mutex::new(Some(Transaction::Idle)),
         })
     }
 
@@ -557,10 +561,44 @@ impl PostgresAdapter {
         let outcome = self
             .run_locked(statement, origin, values, max_rows, cancel)
             .await;
-        if outcome.is_ok() || self.protocol_drained().await {
+        let reusable = outcome.is_ok() || self.protocol_drained().await;
+        // A retired session takes its transaction with it.
+        let transaction = if reusable {
             in_flight.complete();
-        }
+            self.read_transaction().await
+        } else {
+            Some(Transaction::Idle)
+        };
+        *self.transaction.lock().unwrap() = transaction;
         outcome
+    }
+
+    /// The server reports this after every statement, but tokio-postgres does not expose it.
+    async fn read_transaction(&self) -> Option<Transaction> {
+        let Ok(client) = self.pool.client().await else {
+            return Some(Transaction::Idle);
+        };
+        match client
+            .simple_query("select now() <> statement_timestamp()")
+            .await
+        {
+            Ok(messages) => messages.iter().find_map(|message| match message {
+                tokio_postgres::SimpleQueryMessage::Row(row) => Some(if row.get(0) == Some("t") {
+                    Transaction::Open
+                } else {
+                    Transaction::Idle
+                }),
+                _ => None,
+            }),
+            Err(error)
+                if error.code()
+                    == Some(&tokio_postgres::error::SqlState::IN_FAILED_SQL_TRANSACTION) =>
+            {
+                Some(Transaction::Failed)
+            }
+            Err(error) if error.is_closed() => Some(Transaction::Idle),
+            Err(_) => None,
+        }
     }
 
     /// Errors may arrive before ReadyForQuery; preserve error reuse only after
@@ -848,6 +886,10 @@ impl Adapter for PostgresAdapter {
         !self.read_only_session()
     }
 
+    fn transaction(&self) -> Option<Transaction> {
+        *self.transaction.lock().unwrap()
+    }
+
     fn dialect(&self) -> Dialect {
         Dialect::Postgres
     }
@@ -869,6 +911,8 @@ impl Adapter for PostgresAdapter {
             .batch_execute("BEGIN")
             .await
             .map_err(native::driver)?;
+        // Every way out commits, rolls back or retires the session, so nothing stays open.
+        *self.transaction.lock().unwrap() = Some(Transaction::Idle);
         let mut returned = Vec::new();
         for statement in statements {
             let outcome = self

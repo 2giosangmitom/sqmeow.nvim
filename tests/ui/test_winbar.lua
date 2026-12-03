@@ -178,6 +178,71 @@ T['non-row statements render summary in result buffer when result winbar is disa
   eq(marks[1][4].hl_group, 'SqmeowSignAdded')
 end
 
+T['the editor winbar shows a transaction the connection holds open'] = function()
+  local helpers = require('tests.ui.helpers')
+  helpers.stub(result, 'render', function() end)
+  helpers.stub(require('sqmeow.server.history'), 'append', function() end)
+  helpers.stub(require('sqmeow.ui.drawer'), 'render', function() end)
+  local messages = {}
+  helpers.stub(vim, 'notify', function(message)
+    table.insert(messages, message)
+  end)
+  local changes = {}
+  local group = vim.api.nvim_create_augroup('sqmeow.test.transaction', { clear = true })
+  MiniTest.finally(function()
+    vim.api.nvim_del_augroup_by_id(group)
+  end)
+  vim.api.nvim_create_autocmd('User', {
+    group = group,
+    pattern = 'SqmeowTransactionChanged',
+    callback = function(event)
+      table.insert(changes, event.data.transaction or 'ended')
+    end,
+  })
+
+  state.add_connection({
+    id = 1,
+    name = 'dev',
+    url = 'postgres://localhost/dev',
+    dialect = 'postgres',
+    state = 'connected',
+  })
+  local buf = vim.api.nvim_get_current_buf()
+  editor.attach(buf, 'dev')
+  local on_call = require('sqmeow.rpc.events').on_call
+  local view = require('sqmeow.api.view')
+
+  on_call({ call_id = 1, conn_id = 1, state = 'done', transaction = 'open' })
+  eq(
+    vim.wo.winbar,
+    '%#SqmeowWinbar# dev (postgres) %*%#SqmeowWinbarTransaction#· in transaction %*'
+  )
+  eq(view.status(buf).transaction, 'open')
+
+  on_call({ call_id = 2, conn_id = 1, state = 'error', error = 'boom', transaction = 'failed' })
+  eq(
+    vim.wo.winbar:find('%#SqmeowWinbarTransactionFailed#· transaction failed', 1, true) ~= nil,
+    true
+  )
+
+  -- A restored result ran nothing, so it leaves the transaction alone.
+  on_call({ call_id = 3, conn_id = 1, state = 'done' })
+  eq(view.status(buf).transaction, 'failed')
+
+  on_call({ call_id = 4, conn_id = 1, state = 'done', transaction = 'idle' })
+  eq(vim.wo.winbar, '%#SqmeowWinbar# dev (postgres) %*')
+  eq(view.status(buf).transaction, nil)
+  eq(messages, {})
+
+  on_call({ call_id = 5, conn_id = 1, state = 'done', transaction = 'open' })
+  on_call({ call_id = 6, conn_id = 1, state = 'error', error = 'gone', transaction = 'idle' })
+  eq(messages, { 'sqmeow: dev: the transaction was rolled back' })
+
+  on_call({ call_id = 7, conn_id = 1, state = 'done', transaction = 'open' })
+  state.remove_connection(1)
+  eq(changes, { 'open', 'failed', 'ended', 'open', 'ended', 'open', 'ended' })
+end
+
 T['a multi-line error shows only its first line in the winbar'] = function()
   local rwin = result.open()
   state.call = {

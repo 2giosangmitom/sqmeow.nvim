@@ -130,6 +130,18 @@ function M.on_call(payload)
     require('sqmeow.ui.editor').update_winbar()
   end
 
+  -- Absent when the adapter cannot tell, or the call ran nothing, like a restored result.
+  if connection and payload.transaction then
+    local was = connection.transaction
+    local now = payload.transaction ~= 'idle' and payload.transaction or nil
+    if state.set_transaction(connection, now) then
+      if was and not now and payload.state ~= 'done' then
+        notify(('%s: the transaction was rolled back'):format(connection.name), vim.log.levels.WARN)
+      end
+      require('sqmeow.ui.editor').update_winbar()
+    end
+  end
+
   result.render(state.call)
 
   if payload.state ~= 'executing' then

@@ -276,6 +276,32 @@
 ---@tag sqmeow-active
 ---@toc_entry Which database a query runs on
 
+--- Transactions ~
+---
+--- Each connection runs its statements on one session, so a `BEGIN` stays
+--- open across runs until `COMMIT` or `ROLLBACK`. While it is open, the
+--- scratchpad winbar adds `· in transaction` (`SqmeowWinbarTransaction`).
+--- After a statement fails inside it, the winbar shows `· transaction failed`
+--- (`SqmeowWinbarTransactionFailed`) until you roll back. A warning reports a
+--- transaction that ended without a `COMMIT` or `ROLLBACK`, such as after a
+--- lost connection or a cancel that could not clean up. Closing the
+--- connection or quitting Neovim rolls an open transaction back. Only
+--- PostgreSQL reports transactions so far.
+---
+--- *SqmeowTransactionChanged*
+--- A |User| autocommand fires when a connection's transaction opens, fails or
+--- ends. `data.conn_id` and `data.connection` name the connection.
+--- `data.transaction` is `'open'`, `'failed'`, or nil once it ended. >lua
+---   vim.api.nvim_create_autocmd('User', {
+---     pattern = 'SqmeowTransactionChanged',
+---     callback = function()
+---       vim.cmd.redrawstatus()
+---     end,
+---   })
+--- <
+---@tag sqmeow-transactions
+---@toc_entry Transactions
+
 --- Query and result workflow ~
 ---
 --- Three ways to run code, from narrowest to widest. `:Sqmeow statement`

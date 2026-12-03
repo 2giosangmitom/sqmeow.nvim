@@ -44,6 +44,20 @@ T['connects and reports its dialect'] = function()
   eq(ctx.connection.dialect, 'postgres')
 end
 
+T['reports a transaction left open until it ends'] = function()
+  local ok, err = pcall(function()
+    eq(db.run('select 1').transaction, 'idle')
+    eq(db.run('begin').transaction, 'open')
+    eq(db.run('select 1').transaction, 'open')
+    eq(db.query('select 1 / 0').transaction, 'failed')
+    eq(db.query('select 1').transaction, 'failed')
+    eq(db.run('rollback').transaction, 'idle')
+    eq(db.run('begin; select 1; commit').transaction, 'idle')
+  end)
+  db.query('rollback')
+  assert(ok, err)
+end
+
 T['refuses a server that is not there'] = function()
   refused_by_driver(db.connect('postgres://nobody@127.0.0.1:1/none', { keep = false }))
 end

@@ -31,6 +31,8 @@ M.links = {
   SqmeowExpression = 'Special',
   SqmeowReadOnly = 'Comment',
   SqmeowWinbarChanges = 'DiagnosticWarn',
+  SqmeowWinbarTransaction = 'DiagnosticWarn',
+  SqmeowWinbarTransactionFailed = 'DiagnosticError',
 
   -- The row detail: a column's name, then its type.
   SqmeowDetailName = 'Identifier',

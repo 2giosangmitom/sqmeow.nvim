@@ -15,6 +15,7 @@ local M = {}
 ---@field read_only boolean|nil Runs only statements that read.
 ---@field ssh string|nil The `user@host` an SSH tunnel to the database goes through.
 ---@field env_file string|nil Project-local dotenv path used for this connection.
+---@field transaction 'open'|'failed'|nil A transaction the last statement left open.
 
 --- One buffer's connection, role, and query telemetry, as `sqmeow.api.view.status()` reports it.
 ---@class sqmeow.Status
@@ -23,6 +24,7 @@ local M = {}
 ---@field dialect string|nil
 ---@field database string|nil
 ---@field read_only boolean
+---@field transaction 'open'|'failed'|nil A transaction left open on the connection.
 ---@field staged_changes integer Edits staged across all open results.
 ---@field filtered boolean
 ---@field state 'executing'|'done'|'error'|'cancelled'|nil
@@ -147,6 +149,24 @@ function M.bind(buf, name)
   changed(buf, name, connection and connection.dialect)
 end
 
+--- Record whether a connection's last statement left a transaction open, telling listeners when
+--- it changes.
+---@param connection sqmeow.Connection
+---@param transaction 'open'|'failed'|nil
+---@return boolean changed
+function M.set_transaction(connection, transaction)
+  if connection.transaction == transaction then
+    return false
+  end
+  connection.transaction = transaction
+  vim.api.nvim_exec_autocmds('User', {
+    pattern = 'SqmeowTransactionChanged',
+    modeline = false,
+    data = { conn_id = connection.id, connection = connection.name, transaction = transaction },
+  })
+  return true
+end
+
 --- Record a connection the plugin has asked the engine to open.
 ---@param connection sqmeow.Connection
 ---@return sqmeow.Connection
@@ -166,6 +186,9 @@ function M.remove_connection(id)
   end
   if package.loaded['sqmeow.ui.relationships'] then
     package.loaded['sqmeow.ui.relationships'].invalidate(id)
+  end
+  if M.connections[id] then
+    M.set_transaction(M.connections[id], nil)
   end
   M.connections[id] = nil
   if M.current ~= id then
@@ -231,6 +254,9 @@ end
 function M.reset()
   if package.loaded['sqmeow.ui.relationships'] then
     package.loaded['sqmeow.ui.relationships'].close()
+  end
+  for _, connection in pairs(M.connections) do
+    M.set_transaction(connection, nil)
   end
   M.connections = {}
   M.failures = {}
