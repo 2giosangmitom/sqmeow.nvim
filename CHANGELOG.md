@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.4.1](https://github.com/2giosangmitom/sqmeow.nvim/compare/v3.4.0...v3.4.1) (2026-12-04)
+
+
+### Fixes
+
+* **mysql:** select the database from the drawer ([368114f](https://github.com/2giosangmitom/sqmeow.nvim/commit/368114fdc667e6f50d30c6febab995d66f7a8c56))
+
+
+### Documentation
+
+* improve document ([5fd860a](https://github.com/2giosangmitom/sqmeow.nvim/commit/5fd860a033b2fa4e1b0a4907e23c79b25c4fa94f))
+
 ## [3.4.0](https://github.com/2giosangmitom/sqmeow.nvim/compare/v3.3.0...v3.4.0) (2026-12-03)
 
 
