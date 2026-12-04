@@ -249,4 +249,11 @@ function M.filetype(id)
   return filetypes[id] or 'sql'
 end
 
+--- Whether a database row doubles as its schema in the drawer.
+---@param id string|nil
+---@return boolean
+function M.database_is_schema(id)
+  return id == 'mysql' or id == 'mongodb' or id == 'surrealdb'
+end
+
 return M

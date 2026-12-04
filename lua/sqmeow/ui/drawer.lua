@@ -311,8 +311,7 @@ local function schema_nodes(conn_id, path)
       -- Expanded databases use their child connection's schema tree.
       local opened = require('sqmeow.core.state').child_connection(conn_id, node.name)
       if opened and opened.state == 'connected' then
-        -- A MongoDB or SurrealDB database is its own only schema.
-        local own = opened.dialect == 'mongodb' or opened.dialect == 'surrealdb'
+        local own = require('sqmeow.core.dialects').database_is_schema(opened.dialect)
         children = schema_nodes(opened.id, own and { node.name } or {})
       elseif opened then
         children = {
@@ -650,20 +649,12 @@ local function opened_database(node)
   return require('sqmeow.core.state').child_connection(node.conn_id, node.name)
 end
 
---- Expand or collapse one database of a cluster, opening a connection for it the first time.
-local function toggle_database(node)
-  local key = node_key(node.conn_id, node.path)
-  local opened = opened_database(node)
-  if opened then
-    expanded[key] = not expanded[key] or nil
-    return M.render()
-  end
-
+--- Open a database of a cluster in its own connection.
+local function open_database(node)
   local parent = require('sqmeow.core.state').connections[node.conn_id]
   if not parent then
-    return M.render()
+    return nil
   end
-  expanded[key] = true
   local id = require('sqmeow.api.connection').connect(parent.url, {
     name = ('%s/%s'):format(parent.name, node.name),
     parent = parent.id,
@@ -672,13 +663,24 @@ local function toggle_database(node)
     ssh = parent.ssh,
     env_file = parent.env_file,
   })
-  -- Marked open, the way a connection someone expanded is, so a refresh reloads what it holds.
   if id then
+    expanded[node_key(node.conn_id, node.path)] = true
+    -- Mark the child levels open so a refresh reloads what they hold.
     expanded[node_key(id, {})] = true
-    -- The level drawn in place of a MongoDB or SurrealDB database's schema row, open for the same reason.
-    if parent.dialect == 'mongodb' or parent.dialect == 'surrealdb' then
+    if require('sqmeow.core.dialects').database_is_schema(parent.dialect) then
       expanded[node_key(id, { node.name })] = true
     end
+  end
+  return id
+end
+
+--- Expand or collapse one database of a cluster, opening a connection for it the first time.
+local function toggle_database(node)
+  if opened_database(node) then
+    local key = node_key(node.conn_id, node.path)
+    expanded[key] = not expanded[key] or nil
+  else
+    open_database(node)
   end
   M.render()
 end
@@ -1171,7 +1173,11 @@ function M.actions.use()
   local node = M.current_node()
   if node and node.kind == 'database' then
     local opened = opened_database(node)
-    node = { kind = 'connection', name = node.name, conn_id = opened and opened.id }
+    local id = opened and opened.id or open_database(node)
+    if not id then
+      return
+    end
+    node = { kind = 'connection', name = node.name, conn_id = id }
   elseif node and node.conn_id then
     local state = require('sqmeow.core.state')
     local conn = state.connections[node.conn_id]

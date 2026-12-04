@@ -55,6 +55,54 @@ T['selects rows with their columns'] = function()
   cell_is(result, 1, 2, 'text', 'alice')
 end
 
+T['drawer u selects a database from a server-wide connection'] = function()
+  local drawer = require('sqmeow.ui.drawer')
+  local state = require('sqmeow.core.state')
+  local observer = db.conn
+  local schema = assert(db.default_schema(), 'the MySQL test URL should select a database')
+  local url = ctx.url:gsub('^(%w+://[^/?#]*)/[^?#]*', '%1/', 1)
+  local cluster = db.open(url, { name = 'mysql-all-databases', keep = false })
+  vim.cmd('new')
+  local editor = vim.api.nvim_get_current_buf()
+  vim.bo[editor].filetype = 'sql'
+  MiniTest.finally(function()
+    drawer.close()
+    vim.api.nvim_buf_delete(editor, { force = true })
+    db.disconnect(cluster.id)
+    state.set_current(observer)
+    db.conn = observer
+  end)
+
+  local win = drawer.open()
+  drawer.expand(cluster.id, {})
+  db.wait('MySQL databases to reach the drawer', function()
+    return drawer.cached_nodes(cluster.id, {})
+  end)
+  local lines = vim.fn.range(1, vim.api.nvim_buf_line_count(drawer.buffer()))
+  local line = vim.iter(lines):find(function(i)
+    vim.api.nvim_win_set_cursor(win, { i, 0 })
+    local node = drawer.current_node()
+    return node and node.conn_id == cluster.id and node.kind == 'database' and node.name == schema
+  end)
+  assert(line, 'the selected MySQL database should be visible in the drawer')
+
+  vim.api.nvim_set_current_win(win)
+  vim.api.nvim_feedkeys('u', 'mx', false)
+  local child = assert(state.child_connection(cluster.id, schema))
+  db.wait('selected MySQL database to connect', function()
+    return child.state ~= 'connecting'
+  end)
+  eq(child.state, 'connected', child.error)
+  eq(vim.b[editor].sqmeow_connection, child.name)
+
+  db.conn = nil
+  local opts = { source_buf = editor }
+  db.run('create temporary table sqmeow_switch_probe (id int)', opts)
+  local result = db.run('select database(), count(*) from sqmeow_switch_probe', opts)
+  cell_is(result, 1, 1, 'text', schema)
+  cell_is(result, 1, 2, 'integer', '0')
+end
+
 T['routine source preserves function and procedure bodies'] = function()
   local schema = db.default_schema()
   db.run('drop function if exists sqmeow_source_func')

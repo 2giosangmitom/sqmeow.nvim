@@ -149,8 +149,8 @@ impl Backend {
 
     /// Open the URL, optionally selecting a child database on supported adapters.
     ///
-    /// `database` overrides database selection for PostgreSQL, MongoDB, SurrealDB,
-    /// Oracle, and SQL Server. Other adapters use the URL's database. `read_only`
+    /// `database` overrides database selection for PostgreSQL, MySQL, MongoDB,
+    /// SurrealDB, Oracle, and SQL Server. Other adapters use the URL's database. `read_only`
     /// is forwarded where session-level enforcement exists; the engine also
     /// enforces its read-only policy before execution and edits.
     ///
@@ -171,7 +171,7 @@ impl Backend {
             Dialect::Postgres => {
                 Box::new(PostgresAdapter::connect(url, database, read_only).await?)
             }
-            Dialect::MySql => Box::new(MySqlAdapter::connect(url, read_only).await?),
+            Dialect::MySql => Box::new(MySqlAdapter::connect(url, database, read_only).await?),
             Dialect::Redis => Box::new(RedisAdapter::connect(url).await?),
             Dialect::MongoDb => Box::new(MongoAdapter::connect(url, database).await?),
             Dialect::Scylla => Box::new(ScyllaAdapter::connect(url).await?),

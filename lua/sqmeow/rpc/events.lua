@@ -67,8 +67,8 @@ function M.on_connection(payload)
     vim.schedule(function()
       local drawer = require('sqmeow.ui.drawer')
       drawer.load(payload.id, {})
-      -- Load groups directly for MongoDB and SurrealDB's single-schema databases.
-      local own = connection.dialect == 'mongodb' or connection.dialect == 'surrealdb'
+      -- Load groups directly when the database row doubles as its schema.
+      local own = require('sqmeow.core.dialects').database_is_schema(connection.dialect)
       if own and connection.database then
         drawer.load(payload.id, { connection.database })
       end

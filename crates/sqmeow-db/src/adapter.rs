@@ -282,9 +282,8 @@ pub trait Adapter: Send + Sync {
         Ok(Details::default())
     }
 
-    /// Lists child databases when the URL named none (a PostgreSQL cluster,
-    /// MongoDB server, SurrealDB namespace, or SQL Server instance), and
-    /// `None` when the connection is bound to one database.
+    /// Lists child databases for a server or namespace opened without a database,
+    /// and returns `None` when the connection is bound to one database.
     async fn databases(&self) -> Option<Result<Vec<String>>> {
         None
     }

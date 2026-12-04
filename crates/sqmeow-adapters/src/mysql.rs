@@ -2,7 +2,7 @@
 
 mod native;
 
-use mysql_async::{Conn, Opts, prelude::Queryable};
+use mysql_async::{Conn, Opts, OptsBuilder, prelude::Queryable};
 use native::{Session, foreign_key, query, query_as, query_scalar};
 use sqmeow_db::adapter::Adapter;
 use sqmeow_db::adapter::Dialect;
@@ -173,8 +173,13 @@ impl MySqlAdapter {
     }
 
     /// Open a connection.
-    pub async fn connect(url: &str, read_only: bool) -> Result<Self> {
-        let (options, preferred_tls, timezone) = native::options(url)?;
+    pub async fn connect(url: &str, database: Option<&str>, read_only: bool) -> Result<Self> {
+        let (mut options, preferred_tls, timezone) = native::options(url)?;
+        if let Some(database) = database {
+            options = OptsBuilder::from_opts(options)
+                .db_name(Some(database))
+                .into();
+        }
         let mut connection = crate::connect_retrying_with(
             || native::connect(options.clone(), preferred_tls),
             native::retryable,
@@ -353,6 +358,17 @@ impl Adapter for MySqlAdapter {
         Dialect::MySql
     }
 
+    async fn databases(&self) -> Option<Result<Vec<String>>> {
+        if self.options.db_name().is_some() {
+            return None;
+        }
+        Some(
+            self.schemas()
+                .await
+                .map(|schemas| schemas.into_iter().map(|schema| schema.name).collect()),
+        )
+    }
+
     async fn explain(
         &self,
         statement: &str,
@@ -393,8 +409,7 @@ impl Adapter for MySqlAdapter {
         // Use a disposable read-only session so that cannot modify persistent
         // tables or interfere with the user's transaction.
         let work = async {
-            let options =
-                mysql_async::OptsBuilder::from_opts(self.options.clone()).db_name(database);
+            let options = OptsBuilder::from_opts(self.options.clone()).db_name(database);
             let mut client = native::connect(options.into(), self.preferred_tls)
                 .await
                 .map_err(Error::driver)?;
