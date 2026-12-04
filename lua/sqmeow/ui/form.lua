@@ -194,7 +194,7 @@ function M.open(spec)
     return vim.api.nvim_win_get_cursor(popup.winid)[1]
   end
 
-  --- Hide what is being typed, not only what was typed.
+  --- Keep secret text concealed even while typing.
   local function mask(winid)
     vim.wo[winid].conceallevel = 2
     vim.wo[winid].concealcursor = 'nvic'
@@ -212,7 +212,7 @@ function M.open(spec)
     end
   end
 
-  --- The first field from `index` on that is typed into rather than chosen, for wizard mode.
+  --- Find the first text field at or after `index` in wizard mode.
   local function typed(index)
     while fields[index] and (fields[index].options or fields[index].checkbox) do
       index = index + 1

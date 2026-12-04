@@ -24,7 +24,7 @@ use sqmeow_db::value::Cell;
 use tokio::io::AsyncBufReadExt;
 use tokio_util::sync::CancellationToken;
 
-/// Every value as a JSON string, so wide integers and decimals keep their digits.
+/// Encode values as JSON strings to preserve wide integers and exact decimals.
 const FORMAT: &str = "JSONCompactStringsEachRowWithNamesAndTypes";
 
 /// How the strings formats write a NULL.
@@ -287,7 +287,7 @@ impl Adapter for ClickHouseAdapter {
             .collect())
     }
 
-    /// User-defined functions, which belong to the server rather than a database.
+    /// Server-wide user-defined functions.
     async fn routines(&self, _schema: &str) -> Result<Vec<RoutineNode>> {
         Ok(self
             .rows(

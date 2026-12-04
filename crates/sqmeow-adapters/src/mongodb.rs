@@ -33,10 +33,10 @@ use tokio_util::sync::CancellationToken;
 /// How many documents a collection's fields are read from.
 const SAMPLE_SIZE: i32 = 100;
 
-/// Numbers the commands this process runs, so a cancelled one can be found on the server.
+/// Sequence number for finding cancelled commands on the server.
 static TAGS: AtomicU64 = AtomicU64::new(0);
 
-/// Commands that answer with a cursor to drain rather than with one document.
+/// Commands that return a cursor to drain.
 const CURSOR_COMMANDS: [&str; 4] = ["find", "aggregate", "listCollections", "listIndexes"];
 
 /// Commands whose `n` counts the documents they wrote.
@@ -48,7 +48,7 @@ pub struct MongoAdapter {
     client: Client,
     /// The database a command runs on unless it names another. `use` changes it.
     db: RwLock<String>,
-    /// Whether the URL named no database, so the drawer lists every one on the server.
+    /// Whether the URL omitted the database and the drawer should list available databases.
     cluster: bool,
 }
 
@@ -313,7 +313,7 @@ impl Adapter for MongoAdapter {
                     session.abort_transaction().await.map_err(Error::driver)?;
                     return Err(Error::Cancelled);
                 }
-                // A standalone server has no transactions, and says so to the first command.
+                // Standalone servers reject the first command of a transaction.
                 Err(Some(error)) if index == 0 && no_transactions(&error) => {
                     let _ = session.abort_transaction().await;
                     return self.apply_in_turn(&commands, &cancel).await;
@@ -386,7 +386,7 @@ impl Adapter for MongoAdapter {
         let mut relations = Vec::new();
         while let Some(collection) = cursor.next().await {
             let collection = collection.map_err(Error::driver)?;
-            // A time series is read like any collection, so it goes with them.
+            // List time series alongside ordinary collections.
             let kind = if matches!(collection.collection_type, CollectionType::View) {
                 RelationKind::View
             } else {
@@ -597,7 +597,7 @@ fn written(reply: &Document) -> std::result::Result<(), String> {
     {
         return Err(first.clone().into_relaxed_extjson().to_string());
     }
-    // Nothing matched the `_id`, so the document went away since the result was read.
+    // The document no longer matches the retained `_id`.
     if reply.get("n").and_then(count) == Some(0) {
         return Err("no document had that _id any more".to_owned());
     }
@@ -625,7 +625,7 @@ fn parse(statement: &str) -> Result<Statement> {
         ));
     };
 
-    // `$db` is the database the wire protocol sends a command to, so it reads as that here too.
+    // Use `$db` as the command's target database, matching the wire protocol.
     let db = match command.remove("$db") {
         None => None,
         Some(Bson::String(name)) => Some(name),
@@ -996,7 +996,7 @@ fn field_nodes(documents: &[Document]) -> Vec<ColumnNode> {
             match columns.iter_mut().find(|column| &column.name == name) {
                 Some(column) => {
                     column.nullable |= null;
-                    // A null says nothing about the type, so the first value that is not one does.
+                    // Infer the column type from the first non-null value.
                     if column.type_name == "null" && !null {
                         type_name(value).clone_into(&mut column.type_name);
                     }

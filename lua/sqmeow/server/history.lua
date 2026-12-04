@@ -12,7 +12,7 @@ M.session = ('%d.%d'):format(vim.uv.os_getpid(), vim.uv.hrtime())
 -- Entries in the order they were run, with the path and the state of the file they were read from.
 local cache = { path = '', entries = {}, stamp = nil }
 
--- Counts the result files this Neovim has named, so two queries in the same second get two.
+-- Sequence number to distinguish archives created in the same second.
 local named = 0
 
 --- Returns the path to the log file.
@@ -203,7 +203,7 @@ function M.append(summary)
     write(entry)
     trim(query.history_limit)
   else
-    -- Nothing is written, so nothing trims the file. The list still has to stop growing.
+    -- Bound the in-memory list when disk history is disabled.
     while #cache.entries > query.history_limit do
       forget(table.remove(cache.entries, 1))
     end

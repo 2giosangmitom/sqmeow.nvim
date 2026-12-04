@@ -1,8 +1,6 @@
---- Single centered popup used by detail, structure and similar floats.
----
---- Groups the repeated nui.Popup boilerplate: border style, mount,
---- `q`/`<Esc>`/BufLeave close, and painting NuiLine or string rows.
---- Callers require this file directly; there is no re-export.
+--- Centered popup for row details, table structure, and similar views.
+--- Apply the configured border, render NuiLine or string rows, and close
+--- on `q`, `<Esc>`, or BufLeave.
 
 local M = {}
 

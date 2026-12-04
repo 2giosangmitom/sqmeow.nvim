@@ -102,7 +102,7 @@ M.links = {
   SqmeowIconKey = 'Identifier',
 }
 
---- Groups that carry an attribute rather than follow a colour.
+--- Highlight groups defined by text attributes.
 M.attributes = {
   SqmeowDeletedText = { strikethrough = true },
 }

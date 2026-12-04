@@ -87,7 +87,7 @@ T['file']['edits one connection in place'] = function()
   only_file()
 
   local found = sources.load()
-  -- Renamed where it stood, rather than removed and appended, so the list keeps its order.
+  -- Renaming an entry preserves its position in the list.
   eq(found[1].name, 'first')
   eq(found[1].url, 'sqlite://first.db')
   eq(found[2].name, 'b')
@@ -164,7 +164,7 @@ T['editing']['changes the saved connection'] = function()
 
   local found = sources.load()
   eq(found[1].name, 'production')
-  -- Only what was named changed. A url left out of the table is the url it already had.
+  -- Omitted fields keep their saved values.
   eq(found[1].url, 'sqlite://app.db')
 end
 
@@ -303,7 +303,7 @@ T['combining']['reports a duplicate name instead of hiding it'] = function()
   save('dev', 'sqlite://f.db')
 
   local found, problems = sources.load()
-  -- The first one still works, and the collision is surfaced rather than silently resolved.
+  -- Keep the first entry and report the name conflict.
   eq(#found, 1)
   eq(found[1].url, 'sqlite://p.db')
   eq(#problems, 1)

@@ -18,7 +18,7 @@ pub enum Side {
     Only,
     /// Through this alias, in lower case, of a table read more than once.
     Alias(String),
-    /// Not known, so the table cannot be edited.
+    /// Unknown; the table is not editable.
     Unknown,
 }
 
@@ -31,7 +31,7 @@ pub struct Sides {
     qualifiers: Option<Vec<Option<(String, String)>>>,
     /// The lower-case words of a statement the parser could not read.
     words: Option<Vec<String>>,
-    /// A view the query reads could not be read, so no table's reads are known.
+    /// A view could not be inspected, so the query's table reads are unknown.
     opaque: bool,
 }
 

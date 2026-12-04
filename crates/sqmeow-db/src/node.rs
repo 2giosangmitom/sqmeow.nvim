@@ -2,14 +2,14 @@
 
 use crate::types::{ForeignKey, KeyKind, TypeClass};
 
-/// What kind of thing a relation is.
+/// Relation kind reported by the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelationKind {
     Table,
     View,
     MaterializedView,
     Sequence,
-    /// Something the server reports that does not fit above, such as a foreign table.
+    /// Another relation kind, such as a foreign table.
     Other,
     /// A Redis key, by the type of value it holds.
     Key(KeyType),
@@ -54,7 +54,7 @@ impl KeyType {
         Self::Json,
     ];
 
-    /// Read the answer `TYPE` gives.
+    /// Decode a Redis `TYPE` reply.
     pub fn from_redis(name: &str) -> Option<Self> {
         match name {
             "string" => Some(Self::String),
@@ -114,7 +114,7 @@ pub struct RoutineNode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaNode {
     pub name: String,
-    /// Whether this is the one unqualified names resolve to.
+    /// Whether unqualified names resolve to this schema.
     pub is_default: bool,
 }
 
@@ -133,7 +133,7 @@ pub struct ColumnNode {
     pub type_name: String,
     pub nullable: bool,
     pub primary_key: bool,
-    /// What this column points at, when it points at anything.
+    /// Referenced column, if this column is a foreign key.
     pub foreign_key: Option<ForeignKey>,
     /// The default as the schema writes it.
     pub default: Option<String>,
@@ -151,10 +151,10 @@ pub struct RoleNode {
 pub struct ForeignKeyNode {
     pub name: String,
     pub columns: Vec<String>,
-    /// The referenced table as shown to people, qualified only where the catalog does so.
+    /// Referenced table's display name, as qualified by the catalog.
     pub target: String,
-    /// The referenced table's schema and name as the catalog spells them, so a reader
-    /// need not parse `target`. Empty when the adapter cannot tell.
+    /// Referenced table's schema and name from the catalog, separate from
+    /// `target`. Empty when the adapter cannot determine them.
     pub target_schema: String,
     pub target_relation: String,
     pub referenced: Vec<String>,
@@ -197,14 +197,14 @@ pub struct IndexNode {
     pub columns: Vec<String>,
     pub unique: bool,
     pub primary: bool,
-    /// Whether a predicate limits it to some rows, so uniqueness holds only among those.
+    /// Whether an index predicate limits which rows it covers.
     pub partial: bool,
     /// The collation each key column compares with, in column order; empty when unknown.
     pub collations: Vec<String>,
 }
 
 impl ColumnNode {
-    /// What kind of value this column holds, for the icon the drawer draws beside it.
+    /// Column type class, used to choose the drawer icon.
     pub fn class(&self) -> TypeClass {
         TypeClass::from_type_name(&self.type_name)
     }

@@ -1,5 +1,12 @@
--- Standalone API group; require it directly.
--- No re-export through sqmeow.api.
+--- Lua API ~
+---
+--- Require each API module directly:
+---   `require('sqmeow.api.connection')`
+---   `require('sqmeow.api.query')`
+---   `require('sqmeow.api.view')`
+---   `require('sqmeow.api.export')`
+---@tag sqmeow-api
+---@toc_entry Lua API
 
 local M = {}
 
@@ -27,7 +34,7 @@ function M.connect(url, opts)
   local id = state.next_connection_id()
   local name = opts.name or require('sqmeow.core.url').label(url)
 
-  -- Recorded and drawn before the engine is asked.
+  -- Show the pending connection before asking the engine to open it.
   state.failures[name] = nil
   state.add_connection({
     id = id,
@@ -61,9 +68,8 @@ function M.connect(url, opts)
 end
 
 --- Open a named source entry with its read-only and SSH settings.
---- Reuses an open connection only when its definition matches.
---- Disconnect first when definitions changed.
---- Returned id may still be connecting; it never proves login worked.
+--- Reuse an open connection if its definition matches. If the definition
+--- changed, disconnect first. The returned id may belong to a pending login.
 ---@param name string The name the source gave it.
 ---@return integer|nil id
 ---@return string|nil error
@@ -101,18 +107,17 @@ function M.connect_named(name)
 end
 
 --- Read configured sources without connecting.
---- Returns entries in source order, dupes removed. Problems lists failures and
---- conflicts; usable entries stay. New problems are also shown as a warning.
---- Project parsing may start the engine.
---- Templates resolve only on connect.
+--- Return usable entries in source order, once per name. The problems list
+--- includes load failures and name conflicts. New problems trigger a warning.
+--- Reading project entries may start the engine. Templates resolve on connect.
 ---@return sqmeow.ConnectionSpec[] connections
 ---@return string[] problems
 function M.available()
   return require('sqmeow.sources').load()
 end
 
---- Persist a connection to the file source. Replaces same-named file entries.
---- Never opens a connection or writes to project sources. Templates stay raw.
+--- Save to the file source, replacing any file entry with the same name.
+--- This keeps templates intact and does not open a connection.
 ---@param name string
 ---@param url string
 ---@param opts table|nil `read_only` saves it as a connection that runs only statements that read,
@@ -133,7 +138,7 @@ function M.save(name, url, opts)
 end
 
 --- Update a file-source connection and rename its open copy.
---- URL, read-only, and tunnel apply after reconnect.
+--- Reconnect to apply URL, read-only, or tunnel changes.
 --- Project entries cannot be edited here.
 ---@param name string The name it is saved under now.
 ---@param changes table `name`, `url`, `read_only` and `ssh`, `''` for no tunnel; any may be left out
@@ -200,8 +205,7 @@ function M.rename(id, name)
   return true
 end
 
---- Delete a connection: close it when open, forget its saved entry.
---- Non-file entries only close; their definitions stay.
+--- Close an open connection and delete its saved entry if it is in the file source.
 ---@param name string The name it is saved or open under.
 ---@return boolean removed Whether anything was closed or forgotten.
 function M.remove(name)
@@ -228,7 +232,7 @@ function M.remove(name)
     return false
   end
 
-  -- Collected before anything is forgotten, so the drawer can drop what went with it.
+  -- Save the connection ids before removing them so the drawer can clear their nodes.
   local gone = {}
   for _, connection in ipairs(open) do
     table.insert(gone, connection.id)
@@ -248,8 +252,8 @@ function M.remove(name)
     state.failures[name] = nil
   end
 
-  -- A database opened from a cluster goes with it, and one deleted on its own has no parent
-  -- to take it along.
+  -- Include child databases when closing a cluster. A child closed on its own
+  -- must be removed separately.
   for _, id in ipairs(gone) do
     if state.connections[id] then
       M.disconnect(id)
@@ -304,9 +308,9 @@ function M.use(id)
   return connection
 end
 
---- Resolve a buffer's target: named binding first, then active connection.
---- Missing bound connection is an error, never a fallback. Reads editor state
---- only; never opens a connection or waits.
+--- Resolve a buffer's target from editor state without connecting or waiting.
+--- Use the active connection for an unbound buffer. A missing bound connection
+--- returns an error.
 ---@param buf integer|nil Defaults to the current buffer.
 ---@return sqmeow.Connection|nil connection
 ---@return string|nil error Why there is none.
@@ -335,8 +339,8 @@ function M.connections()
   return require('sqmeow.core.state').connection_list()
 end
 
---- Databases of a cluster connection. Uses cached schema nodes when present,
---- else asks the engine.
+--- List a cluster's databases. Use cached schema nodes if available, or ask
+--- the engine.
 ---@param conn_id integer
 ---@param callback fun(databases: string[]|nil, error: string|nil)
 function M.databases(conn_id, callback)

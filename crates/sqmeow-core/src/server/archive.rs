@@ -23,9 +23,9 @@ const VERSION: u64 = 1;
 
 /// Save a result to `path` using the versioned MessagePack archive format.
 ///
-/// Parent directories are created as needed. On Unix, the archive file is created with
-/// owner-only permissions (`0600`). Data is written to a sibling temporary path and renamed into
-/// place so readers do not observe a partially encoded archive.
+/// Create parent directories as needed. On Unix, use owner-only permissions
+/// (`0600`). Write to a temporary sibling and rename it so readers only see
+/// complete archives.
 ///
 /// # Errors
 ///
@@ -46,9 +46,8 @@ pub fn write(path: &Path, result: &ResultSet) -> io::Result<()> {
 
 /// Reads a saved result from `path`.
 ///
-/// The header's format and version are checked before rows are decoded. Each archived row is
-/// reconstructed as a typed result cell; malformed or truncated data is rejected rather than
-/// returned as a shorter result.
+/// Check the format and version before decoding rows. Restore typed cells
+/// and reject malformed or truncated archives.
 ///
 /// # Errors
 ///
@@ -210,7 +209,7 @@ fn column(value: &Value) -> Result<Column, String> {
         .and_then(Value::as_str)
         .unwrap_or_default();
 
-    // Kept as it was saved rather than worked out again.
+    // Keep the metadata from the archive.
     let mut column = Column::new(name, type_name);
     if let Some(class) = lookup(value, "class")
         .and_then(Value::as_str)
@@ -233,7 +232,7 @@ fn encode_cell(cell: &Cell) -> Value {
         Cell::Bool(value) => Value::from(*value),
         Cell::Int(value) => Value::from(*value),
         Cell::Float(value) => Value::from(*value),
-        // The commonest kind by far, so it goes untagged.
+        // Store plain text without a separate tag.
         Cell::Text(text) => Value::from(text.as_str()),
         Cell::Decimal(text) => tagged("decimal", vec![Value::from(text.as_str())]),
         Cell::Json(text) => tagged("json", vec![Value::from(text.as_str())]),

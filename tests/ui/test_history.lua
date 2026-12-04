@@ -6,7 +6,7 @@ local config = require('sqmeow.config')
 local paths = require('sqmeow.core.paths')
 local state = require('sqmeow.core.state')
 
--- Everything the log writes goes under here, so the suite never touches a real one.
+-- Keep test history separate from the user's history.
 local root = vim.fn.tempname()
 
 --- Apply the configuration this suite runs on, under the scratch directory.
@@ -165,7 +165,7 @@ T['on disk']['keeps nothing when persistence is off'] = function()
 
   history.append(call())
   eq(written(), {})
-  -- Still listed, because the log within a session is the same list.
+  -- Clearing the on-disk log elsewhere leaves this session's list intact.
   eq(#history.entries(), 1)
 end
 
@@ -196,7 +196,7 @@ T['listing']['keeps every run of the same statement'] = function()
     history.append(call({ call_id = index, statement = 'select * from people' }))
   end
 
-  -- Each run can have answered differently, so each one is there to go back to.
+  -- Keep a separate history entry for each run, even when the SQL is identical.
   local entries = history.entries()
   eq(#entries, 3)
   eq(entries[1].call_id, 3)

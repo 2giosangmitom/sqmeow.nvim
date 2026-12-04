@@ -10,37 +10,32 @@ body:
   - type: textarea
     id: problem
     attributes:
-      label: What problem would this solve?
-      description: What are you trying to do, and where do you get stuck?
+      label: Problem
+      description: What are you trying to do, and where does it fall short?
     validations:
       required: true
   - type: dropdown
     id: area
     attributes:
-      label: What part of sqmeow.nvim does this affect?
+      label: Area
       multiple: true
       options:
-        - Drawer and connection management
+        - Drawer and connections
         - Query editor and completion
-        - Results grid, filter, and sort
-        - Editing and export
-        - Engine and database support
+        - Result grid, filter, and sort
+        - Inline editing and export
+        - Engine and database adapters
         - Documentation
         - Other
   - type: textarea
     id: proposal
     attributes:
-      label: What should sqmeow.nvim do?
-      description: Give an example query, command, or interaction.
+      label: Proposed behavior
+      description: Example query, command, keymap, or UI flow.
     validations:
       required: true
   - type: textarea
-    id: alternatives
+    id: context
     attributes:
-      label: Workarounds
-      description: How do you handle this now, if at all?
-  - type: textarea
-    id: databases
-    attributes:
-      label: Databases
-      description: Which databases does this apply to? Include versions if the request is database-specific.
+      label: Workarounds and database scope
+      description: Current workaround (if any) and affected databases/versions.

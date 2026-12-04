@@ -71,7 +71,7 @@ function M.truncate(text, limit, marker)
   local out, at = {}, 0
   local widths = {}
 
-  -- One character at a time, because cutting by byte would split a wide one in half.
+  -- Walk characters to avoid splitting a multibyte sequence.
   for char in M.characters(text) do
     local step = widths[char]
     if step == nil then

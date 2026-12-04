@@ -1,6 +1,6 @@
---- A table grid in the result's style: a header line, a `─┼─` rule, then one line per row,
---- with per-cell ranges and cursor movement over the header and data lines. Drawn with
---- the `Sqmeow*` highlights and `│` separators instead of a box border.
+--- Render a grid with a header, a `─┼─` rule, and one line per row. Track cell
+--- ranges for cursor movement in both the header and data. Use `Sqmeow*`
+--- highlights and `│` separators.
 ---
 ---@alias sqmeow.TableAlign 'left'|'center'|'right'
 ---@alias sqmeow.TableSegment { [1]: string, [2]: string|nil }
@@ -46,7 +46,7 @@ local LINE_PRIORITY = 100
 local FILL_PRIORITY = 150
 local RULE_HL = 'SqmeowRule'
 
---- Characters the grid is drawn with.
+--- Grid drawing characters.
 local function glyphs()
   return require('sqmeow.config').get().icons.grid
 end
@@ -64,14 +64,14 @@ local function segments_width(segments)
   return total
 end
 
---- Escapes what a buffer line cannot hold.
+--- Escape characters Neovim cannot display on a single buffer line.
 ---@param text string
 ---@return string
 local function sanitize(text)
   return (text:gsub('[\n\r\t]', { ['\n'] = '\\n', ['\r'] = '\\r', ['\t'] = '\\t' }))
 end
 
---- Whatever a header or cell returned, as drawable pieces.
+--- Convert a header or cell to drawable segments.
 ---@param content any A string, a `{ text, hl }` pair, or a list of either.
 ---@param default_hl string|nil
 ---@return sqmeow.TableSegment[]
@@ -261,7 +261,7 @@ function M:_build_cells_line(cells)
     local from = #built.text
     append_padded(built, cell.segments, cell.column.width, cell.column.align)
     if cell.fill then
-      -- Under the text's own highlight, so it keeps its colour.
+      -- Apply the row highlight beneath the text highlight to preserve its color.
       table.insert(built.hls, { from, #built.text, cell.fill, FILL_PRIORITY })
     end
   end
@@ -402,8 +402,8 @@ function M:render()
   self._.linenr[1], self._.linenr[2] = 1, #built_lines
 end
 
---- The cell on a line whose display range holds `display`.
---- On a separator, bias to the cell on the right.
+--- Find the cell at display column `display`. A separator selects the cell
+--- on its right.
 ---@param cells table[]
 ---@param display integer
 ---@return table|nil

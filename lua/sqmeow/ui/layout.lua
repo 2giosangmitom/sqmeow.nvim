@@ -137,7 +137,7 @@ local function usable(win)
   if vim.api.nvim_win_get_config(win).relative ~= '' then
     return false
   end
-  -- `winfixbuf` only exists from Neovim 0.11, and reading it on an older one would error.
+  -- Check for `winfixbuf` before reading it; Neovim added it in 0.11.
   if fixbuf_supported() and vim.wo[win].winfixbuf then
     return false
   end

@@ -210,8 +210,8 @@ function M.items(bufnr, line, col, row)
     end
   end
 
-  -- An alias in the statement wins over a relation of the same name. A ref only
-  -- counts when its relation is known, so an unfinished `main.` stays a schema.
+  -- A known relation's alias takes precedence over a table or view name.
+  -- Keep unfinished schema qualifiers such as `main.` available.
   local known_refs = vim.tbl_filter(function(ref)
     return known(ref, available)
   end, refs)

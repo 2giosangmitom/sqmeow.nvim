@@ -99,8 +99,7 @@ function M.erd(schema)
   local facts = model.analyze(tables)
   local finders = facts.finders
 
-  -- Entity names are always quoted, so keywords such as `end` stay names, and qualified
-  -- only where the bare table name would be ambiguous.
+  -- Quote entity names to protect keywords such as `end`. Qualify ambiguous names.
   local entity_name = allocator(' ')
   local entities = {}
   for _, tbl in ipairs(tables) do

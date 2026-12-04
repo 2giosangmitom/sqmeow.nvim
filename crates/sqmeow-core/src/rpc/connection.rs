@@ -1,3 +1,5 @@
+//! Live MessagePack-RPC session loop dispatching incoming frames to a [`Handler`].
+
 use std::sync::Arc;
 
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -7,9 +9,9 @@ use crate::rpc::handler::{Handler, Reply};
 use crate::rpc::message::Message;
 use crate::rpc::transport::{self, Transport};
 
-/// Represents a live msgpack-rpc session with one peer.
+/// A live MessagePack-RPC session with one peer.
 ///
-/// Owns the inbound frame queue and a [`Client`] for outbound calls. Call
+/// Owns the inbound frame queue and a [`Client`] for outbound messages. Call
 /// [`Connection::serve`] to dispatch frames until the peer hangs up.
 pub struct Connection {
     client: Client,
@@ -31,7 +33,7 @@ impl Connection {
         Self::new(transport::stdio())
     }
 
-    /// Returns a handle for calling the peer.
+    /// Returns a handle for sending replies and notifications.
     ///
     /// The handle can be cloned and shares the underlying channel.
     pub fn client(&self) -> Client {
@@ -40,9 +42,8 @@ impl Connection {
 
     /// Dispatches frames until the peer hangs up.
     ///
-    /// Reads from the inbound queue and routes requests and notifications to
-    /// `handler`. The engine never calls the peer, so a response has no waiter
-    /// and is only logged. Returns when the channel closes.
+    /// Routes requests and notifications to `handler`. The engine initiates
+    /// no requests, so it logs any incoming responses.
     pub async fn serve<H: Handler>(mut self, handler: Arc<H>) {
         while let Some(message) = self.incoming.recv().await {
             match message {

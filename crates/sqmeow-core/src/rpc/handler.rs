@@ -1,3 +1,5 @@
+//! Request/notification trait and single-use [`Reply`] guard.
+
 use std::sync::Arc;
 
 use rmpv::Value;
@@ -6,11 +8,10 @@ use crate::rpc::client::Client;
 
 /// Represents a pending reply to a peer request.
 ///
-/// Dropping the reply without answering sends a generic error so
-/// `rpcrequest` in Neovim does not block forever.
-/// `ok` and `err` consume the handle, preventing a second response. Sending a
-/// response after the peer disconnects is logged rather than propagated to the
-/// caller; a queued reply is not proof the peer received it.
+/// Dropping an unanswered reply sends an error to unblock Neovim's
+/// `rpcrequest`. `ok` and `err` consume the handle so each request gets one
+/// reply. A queued reply may never reach a disconnected peer; log failures
+/// to queue it.
 pub struct Reply {
     inner: Option<(Client, u32)>,
 }
@@ -59,11 +60,9 @@ impl Drop for Reply {
 pub trait Handler: Send + Sync + 'static {
     /// Handles a call that expects an answer.
     ///
-    /// Returns promptly; answers through `reply`. Dropping `reply` without
-    /// answering sends a generic error.
-    /// For slow work, move the reply into a task or acknowledge first and report
-    /// completion with notifications. Blocking this callback delays dispatch of
-    /// other messages, including responses needed by calls back to the peer.
+    /// Answer through `reply` and return promptly. For slow work, move the
+    /// reply into a task or acknowledge the request and report completion by
+    /// notification. Blocking here delays dispatch of other messages.
     fn on_request(self: Arc<Self>, method: String, params: Vec<Value>, reply: Reply);
 
     /// Handles a fire-and-forget notification.

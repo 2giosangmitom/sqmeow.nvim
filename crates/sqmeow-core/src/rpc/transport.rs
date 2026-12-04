@@ -1,3 +1,5 @@
+//! Stdio reader/writer threads for framed MessagePack-RPC messages.
+
 use std::io::{BufReader, BufWriter, Write};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -34,7 +36,7 @@ fn spawn_reader(sink: UnboundedSender<Message>) {
             loop {
                 match rmpv::decode::read_value(&mut reader) {
                     Ok(value) => match Message::from_value(value) {
-                        // A malformed frame is dropped rather than fatal.
+                        // Drop a malformed frame and keep reading.
                         Err(error) => tracing::warn!(%error, "dropping malformed frame"),
                         Ok(message) => {
                             if sink.send(message).is_err() {
@@ -82,7 +84,7 @@ fn spawn_writer(mut source: UnboundedReceiver<Message>) {
     }
 }
 
-/// A clean hangup, meaning the editor closed the channel, rather than a real failure.
+/// A clean hangup: the editor closed the channel.
 fn is_eof(error: &rmpv::decode::Error) -> bool {
     matches!(
         error,

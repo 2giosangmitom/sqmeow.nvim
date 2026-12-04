@@ -1,23 +1,16 @@
---- Configuration defaults and validation.
----
---- Pass only changed options to |sqmeow.setup()|. Each setup starts from
---- defaults; nested tables merge. Sources: |sqmeow-sources|. Mappings:
---- |sqmeow-keymaps|.
----
---- `query.max_rows` caps kept rows, `ui.result.page_size` caps shown rows per
---- page, `query.timeout_ms` caps run time. Zero rows = all; zero timeout = off.
---- `query.history_size` is memory retention, `query.history_limit` is shown log.
---- Paths: |sqmeow-history|.
+--- Pass the settings you want to change to |sqmeow.setup()|. Nested tables
+--- merge with the defaults. See |sqmeow-sources|, |sqmeow-keymaps|, and
+--- |sqmeow-history| for related details.
 ---@tag sqmeow-config
 ---@toc_entry Configuration
 
 local M = {}
 
---- Default configuration. Pass only changed fields to setup. Icons control display glyphs.
+--- Default configuration table.
 ---@eval return MiniDoc.afterlines_to_code(MiniDoc.current.eval_section)
 M.defaults = {
   core = {
-    -- The directory the plugin keeps its files in.
+    -- Directory for the engine and sqmeow data.
     path = vim.fs.joinpath(vim.fn.stdpath('data'), 'sqmeow'),
     -- One of 'error', 'warn', 'info', 'debug', 'trace'.
     log_level = 'warn',
@@ -35,7 +28,7 @@ M.defaults = {
       max_column_width = 48,
       -- Show type and key icons in column headers.
       column_icons = true,
-      -- What SQL `NULL` shows as. Empty string draws as nothing.
+      -- Label for SQL `NULL`. An empty string leaves the cell blank.
       null_text = 'NULL',
       -- Pin the column-name row once it scrolls out of view.
       sticky_header = true,
@@ -44,24 +37,24 @@ M.defaults = {
     },
     -- The entity-relationship diagram (`gE` in the drawer).
     erd = {
-      -- Foreign keys followed from the table a diagram opens on.
+      -- Foreign-key hops from the starting table.
       hops = 1,
-      -- Columns a table shows before the rest fold away; key columns always show. 0 shows all.
+      -- Columns shown before folding. Key columns always show; 0 shows all columns.
       max_rows = 12,
-      -- Widest a column name or type is drawn.
+      -- Maximum display width of a column name or type.
       max_column_width = 32,
-      -- Largest schema drawn whole; open a larger one from a table. 0 draws any size.
+      -- Limit for full-schema diagrams. Open larger schemas from a table. 0 disables the limit.
       max_tables = 200,
       -- Start with only key columns shown.
       compact = false,
-      -- Start with only key columns shown for schemas of at least this many tables. 0 never.
+      -- Show only keys at or above this table count. 0 disables the threshold.
       compact_from = 30,
-      -- Start with tables as names only, an overview, for schemas this large. 0 never.
+      -- Show only table names at or above this count. 0 disables the threshold.
       overview_from = 60,
       -- Draw foreign keys outside the child's primary key dashed, as Mermaid does.
       dashed = false,
     },
-    -- The border of every dialog.
+    -- Border style for dialogs.
     border = 'default',
     -- Boolean, or `{ editor = true, result = true, show_connection = true }`.
     winbar = true,
@@ -70,7 +63,7 @@ M.defaults = {
   },
 
   query = {
-    -- Maximum kept rows per result. Over-cap results truncate. 0 keeps all.
+    -- Maximum retained rows per result. 0 keeps all rows.
     max_rows = 100000,
     -- Milliseconds before a query is cancelled. 0 disables the timeout.
     timeout_ms = 0,
@@ -78,13 +71,14 @@ M.defaults = {
     history_size = 32,
     -- Save the queries you run, and the rows they returned, under `core.path`.
     persist_history = true,
-    -- Queries shown in the log. Prunes oldest past twice this limit.
+    -- Queries shown in the log. Prune the oldest entries beyond twice this limit.
     history_limit = 500,
     -- Ask before a DELETE or UPDATE without WHERE, a DROP, a TRUNCATE, or emptying a database.
     confirm_destructive = true,
   },
 
-  -- Every character the plugin draws that is not text.
+  -- Icons and drawing characters.
+  --minidoc_replace_start icons = { ... }, -- Nerd Font glyphs and grid characters (see lua/sqmeow/config.lua)
   icons = {
     -- Drawer node icons.
     connection = '󰆼',
@@ -99,10 +93,10 @@ M.defaults = {
     scratchpad = '󰈙',
     query = '󰐊',
     history = '󰋚',
-    -- Before how long a query took, in the result's winbar. An empty string leaves it out.
+    -- Icon before the elapsed time in the result winbar. An empty string hides it.
     elapsed = '󱎫',
 
-    -- Beside a connection, saying what state it is in.
+    -- Connection state markers.
     connected = '●',
     connecting = '●',
     error = '●',
@@ -122,7 +116,7 @@ M.defaults = {
     packages = '󰏓',
     sequences = '󰎠',
     roles = '󰀄',
-    -- A Redis database's groups, one per type of value, all drawn with the same glyph.
+    -- Shared icon for Redis key groups.
     keys = '',
 
     -- Database dialect icons.
@@ -141,7 +135,7 @@ M.defaults = {
     -- Tree expansion markers. Leaves have no children.
     markers = { open = '', closed = '', leaf = ' ' },
 
-    -- What the result grid is drawn with.
+    -- Result grid characters.
     grid = { vertical = '│', horizontal = '─', cross = '┼', ellipsis = '…' },
 
     -- Ends of a diagram's foreign keys, crow's foot notation. Each is one column wide.
@@ -172,9 +166,10 @@ M.defaults = {
       foreign_key = '󰌋',
     },
 
-    -- Glyphs for particular type names, overriding the class they would fall in.
+    -- Icons by database type name. Override the icon for the type's class.
     type_names = {},
   },
+  --minidoc_replace_end
 
   -- Merged by action name over the built-in mappings. Set an action to `false` to drop it.
   keymaps = {},
@@ -184,13 +179,13 @@ M.defaults = {
 }
 --minidoc_afterlines_end
 
---- The active configuration. Replaced wholesale by `setup()`.
+---@private
 M.current = vim.deepcopy(M.defaults)
 
 -- User-defined mappings: validate the table type, not its keys.
 local freeform = {
   ['keymaps'] = true,
-  -- Keyed by whatever the database calls its types, so the keys cannot be known in advance.
+  -- Accept type names from any database.
   ['icons.type_names'] = true,
 }
 
@@ -236,9 +231,9 @@ local function validate(user, defaults, path, errors)
   end
 end
 
---- Validates a user configuration against the defaults.
+---@private
 ---@param opts table Configuration as passed to `setup()`.
----@return string[] # Every problem found, so one call reports them all.
+---@return string[]
 function M.validate(opts)
   local errors = {}
   validate(opts, M.defaults, '', errors)
@@ -247,10 +242,10 @@ function M.validate(opts)
   return errors
 end
 
---- Merges a user configuration over the defaults and makes it current.
+---@private
 ---@param opts table|nil Configuration as passed to `setup()`.
----@return table config The merged configuration.
----@return string[] errors Problems found.
+---@return table config
+---@return string[] errors
 function M.apply(opts)
   opts = opts or {}
   local errors = M.validate(opts)
@@ -262,13 +257,13 @@ function M.apply(opts)
   return M.current, errors
 end
 
---- Returns the active configuration.
+---@private
 ---@return table config
 function M.get()
   return M.current
 end
 
---- Returns whether a winbar surface (`'editor'`, `'result'`, or `'show_connection'`) is enabled.
+---@private
 ---@param part string One of `'editor'`, `'result'`, or `'show_connection'`.
 ---@return boolean
 function M.winbar(part)
@@ -285,7 +280,7 @@ function M.winbar(part)
   return true
 end
 
---- Returns the border style dialogs are drawn with.
+---@private
 ---@return string|string[] style
 function M.border()
   local style = M.get().ui.border

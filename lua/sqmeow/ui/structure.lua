@@ -5,7 +5,7 @@ local M = {}
 local utils = require('sqmeow.core.utils')
 
 local popup = nil
---- The table asked for last, so an answer for an earlier one is dropped.
+--- Latest table request. Ignore replies to earlier requests.
 local wanted = nil
 local shown_conn_id = nil
 

@@ -7,10 +7,9 @@ local utils = require('sqmeow.core.utils')
 local buf = nil
 local win = nil
 
--- Which nodes the user has opened, and what each one's children turned out to be.
+-- Expanded nodes and their loaded children.
 local expanded = {}
--- Scratchpad folders drawn at least once. A folder opens on first sight, so a new folder
--- does not hide what was just created, but stays as the user left it afterwards.
+-- Open new scratchpad folders on first render, then keep the user's choice.
 local seen_pads = {}
 local cache = {}
 -- Table editors waiting for column introspection, cancelled with their cached level.
@@ -19,7 +18,7 @@ local pending_routine_edits = {}
 --- The glob each Redis connection lists its keys by, by connection id.
 local patterns = {}
 
--- The nui tree the drawer was last drawn with, kept so the cursor can be turned into a node.
+-- Keep the rendered nui tree to look up the node under the cursor.
 local tree = nil
 local preview_bufs = {}
 
@@ -347,18 +346,18 @@ local function schema_nodes(conn_id, path)
   return nodes
 end
 
--- The scratchpad section is keyed on this rather than a connection id.
+-- Scratchpad section id, independent of connections.
 local SCRATCHPADS = 'scratchpads'
 
---- The saved scratchpads, grouped by folder like a directory tree, under a heading of
---- their own. A `reports/monthly.sql` scratchpad is drawn inside a `reports` folder.
+--- List saved scratchpads by folder. For example, `reports/monthly.sql`
+--- appears under `reports`.
 local function scratchpad_node(editor, section, label, project)
   local parts = assert(nui())
   local pads = editor.list()
   local open = expanded[section] == true
 
-  -- Folders by relative dir, each holding the scratchpads directly inside it. Seeded
-  -- from the filesystem, so empty folders show too.
+  -- Group scratchpads by relative directory. Read directories from disk so
+  -- empty folders appear too.
   local folders = {}
   local folder_order = {}
   local function ensure_folder(dir)
@@ -396,7 +395,7 @@ local function scratchpad_node(editor, section, label, project)
     })
   end
 
-  -- Folders open on first sight, so a new folder does not hide what was just created.
+  -- Expand folders on their first render to reveal newly created scratchpads.
   local function folder_node(dir)
     local id = section .. ':' .. editor.directory() .. ':' .. dir
     if not seen_pads[id] then
@@ -575,7 +574,7 @@ function M.render()
       kind = 'connection',
       icon_kind = icons.connection_kind(connection.dialect),
       badge = connection.status,
-      -- A connection on its way, or one that failed, says so in words beside the dot.
+      -- Label pending and failed connections beside the status dot.
       note = (connection.status == 'connecting' or connection.status == 'error')
           and connection.status
         or connection.dialect
@@ -603,14 +602,14 @@ function M.render()
   table.insert(nodes, scratchpad_node(editor, SCRATCHPADS, 'scratchpads', editor.project()))
   table.insert(nodes, history_node())
 
-  -- One tree for the life of the buffer, fed new nodes rather than rebuilt.
+  -- Reuse the tree for the lifetime of its buffer.
   if not (tree and tree.bufnr == buf) then
     tree = parts.Tree({
       bufnr = buf,
       -- The same namespace the drawer has always marked in.
       ns_id = 'sqmeow.drawer',
       prepare_node = prepare_node,
-      -- The id exactly as it was set, rather than nui's default of prefixing it.
+      -- Keep the assigned id without nui's default prefix.
       get_node_id = function(node)
         return node.id
       end,
@@ -777,7 +776,7 @@ local function reload(conn_id, path)
       table.insert(levels, key)
     end
   end
-  -- Shallowest first, so a level arrives before the levels drawn inside it.
+  -- Load parents before their children.
   table.sort(levels, function(left, right)
     return #left < #right
   end)
@@ -801,7 +800,7 @@ function M.actions.refresh()
   if not node then
     return
   end
-  -- Scratchpads are read from the directory on every draw, so redrawing is the whole refresh.
+  -- Redrawing rereads scratchpads from disk.
   if not node.conn_id then
     return M.render()
   end
@@ -1011,7 +1010,7 @@ local function preview(in_editor)
   require('sqmeow.api.connection').use(node.conn_id)
   require('sqmeow.api.query').execute(
     statement,
-    -- Written by the plugin, not by anyone at the keyboard, so it stays out of the query log.
+    -- Omit plugin-generated preview queries from history.
     { conn_id = node.conn_id, history = false, source_buf = source_buf }
   )
 end
@@ -1233,8 +1232,8 @@ function M.actions.add()
   require('sqmeow.ui.connection').create()
 end
 
---- Create a scratchpad, prefilling the folder under the cursor so the file lands there
---- unless the name says otherwise.
+--- Create a scratchpad. Suggest the folder under the cursor and let the user
+--- choose a different path.
 function M.actions.new_scratchpad()
   local node = M.current_node()
   local prefix = nil
@@ -1445,7 +1444,7 @@ function M.actions.disconnect()
     return
   end
 
-  -- Collected before anything is forgotten, so the drawer can drop what went with it.
+  -- Save the connection ids before removing them so the drawer can clear their nodes.
   local gone = { conn.id }
   for _, child in ipairs(state.connection_list()) do
     if child.parent == conn.id then
@@ -1474,7 +1473,7 @@ function M.reveal_history()
   expanded[HISTORY] = true
   M.render()
 
-  -- Asked of the tree by node id rather than by walking lines.
+  -- Look up the node by id in the rendered tree.
   if not tree then
     return
   end

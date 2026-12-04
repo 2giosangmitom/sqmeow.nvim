@@ -414,7 +414,7 @@ T['composite foreign keys match case-insensitively and warn when incomplete or s
     'sqmeow: `order_id` needs every column of its foreign key in this result'
   )
 
-  -- A staged sibling value is not in the database yet, so following it would be a lie.
+  -- Reject navigation on a composite key if another key column has a staged edit.
   browser.follow({
     conn_id = 1,
     schema = 'public',

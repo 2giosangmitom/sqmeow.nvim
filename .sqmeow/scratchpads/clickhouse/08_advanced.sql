@@ -1,8 +1,7 @@
--- Advanced smoke checks: run after 02_create (03_read first is fine).
--- Tolerant of 04_update results. Read-only against fixtures except the
--- self-cleaning sqmeow_cents_to_dollars function. Run statement-by-statement
--- with <CR>. ClickHouse has no stored procedures, variables or row-by-row
--- loops: range()/arrayMap cover generation, and mutations are synchronous.
+-- Run after 02_create. You can also run 03_read or 04_update first.
+-- Press <CR> to run one statement at a time. The examples leave the fixtures
+-- intact and drop the scratch function sqmeow_cents_to_dollars afterward.
+-- Use range()/arrayMap to generate values. Mutations run synchronously here.
 
 -- Aggregation: GROUP BY + HAVING.
 SELECT status, COUNT(*) AS orders, SUM(total_cents) AS revenue_cents,
@@ -74,7 +73,7 @@ ORDER BY total_cents DESC;
 SELECT * FROM (SELECT status, COUNT(*) AS n FROM sqmeow_orders GROUP BY status) s
 WHERE n >= 4 ORDER BY n DESC;
 
--- CTE + array generation as the loop equivalent.
+-- CTEs and generated array values.
 WITH city_revenue AS (
   SELECT c.city, SUM(o.total_cents) AS revenue_cents
   FROM sqmeow_customers c JOIN sqmeow_orders o ON o.customer_id = c.id
@@ -97,7 +96,7 @@ SELECT id, customer_id, ordered_on, total_cents,
          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_cents
 FROM sqmeow_orders ORDER BY customer_id, ordered_on;
 
--- Join flavors + anti-join + PREWHERE on the MergeTree key.
+-- Joins and PREWHERE on the MergeTree key.
 SELECT c.name, o.status FROM sqmeow_customers c
 JOIN sqmeow_orders o ON o.customer_id = c.id ORDER BY c.name LIMIT 5;
 SELECT c.name, o.id AS order_id FROM sqmeow_customers c

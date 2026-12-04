@@ -206,7 +206,7 @@ function M.child_connection(parent, database)
   return nil
 end
 
---- Every connection, ordered by id so the interface does not reshuffle between draws.
+--- List connections by id to keep the display order stable.
 ---@return sqmeow.Connection[]
 function M.connection_list()
   local list = vim.tbl_values(M.connections)

@@ -1,23 +1,15 @@
 //! Routes RPC methods to their handlers.
 //!
-//! Requests carry one keyword-argument map decoded by [`Args`]. Short operations
-//! return a value directly. Long operations validate/register their work, return
-//! an acknowledgement or id, then run in a spawned task and emit completion
-//! events through [`Nvim`]. The reply is queued before the task starts so Lua can
-//! record the accepted id before handling its events.
+//! [`Args`] decodes the request's named arguments. Short operations reply
+//! immediately. Long operations register the work and queue the acceptance
+//! reply before starting it, so Lua records the id before [`Nvim`] sends
+//! completion events. Protocol failures return RPC errors. Failures after
+//! acceptance are events.
 //!
-//! [`Session`] owns connection/result membership; the handler modules implement
-//! individual operations. Protocol failures become RPC errors, while failures
-//! after acceptance are reported by the operation's event stream.
-//!
-//! `result_view` accepts an originating `call_id`, structured filters/sort,
-//! free-form where/order fragments and the base query. Filtering and sorting use
-//! retained rows; only an explicit refresh reruns the query. Its reply names
-//! `route` and `call_id`: memory emits
-//! `call:view` for the same id; query emits `call:state` for a new id.
-//! `rows` returns original retained-row `indices` for either result.
-//! `result_capabilities` reads the current ability to re-query or filter held
-//! rows; summaries carry a snapshot of the same map.
+//! `result_view` filters, sorts, or aggregates retained rows without rerunning
+//! the query and emits `call:view` for the same id. An explicit refresh emits
+//! `call:state` for a new id. `rows` returns original retained-row `indices`.
+//! `result_capabilities` reports support for live refresh and filtering.
 
 pub mod archive;
 pub mod args;
@@ -105,7 +97,7 @@ impl Core {
             timeout_ms: args.opt_usize("timeout_ms").map(|ms| ms as u64),
         });
 
-        // Echo what was applied, since values are clamped rather than rejected.
+        // Return the effective values after clamping.
         Ok(map(vec![
             ("max_rows", Value::from(options.max_rows as u64)),
             ("history_size", Value::from(options.history_size as u64)),
@@ -116,7 +108,7 @@ impl Core {
     /// Answer a short request without scheduling a separate completion task.
     ///
     /// Includes local parsing and result inspection as well as session access.
-    /// Unknown method names return an RPC error rather than being ignored.
+    /// Unknown method names return an RPC error.
     fn answer(&self, method: &str, args: &Args) -> Result<Value, String> {
         match method {
             "handshake" => self.handshake(args),
@@ -196,7 +188,7 @@ impl Handler for Core {
         };
 
         match started {
-            // The answer goes out before the work starts, so its events follow it.
+            // Queue the acceptance reply before the work can emit events.
             Ok((answer, work)) => {
                 reply.ok(answer);
                 tokio::spawn(work);

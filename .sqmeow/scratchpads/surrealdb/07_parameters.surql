@@ -1,5 +1,5 @@
 -- Run after 04_update and before 06_cleanup.
--- Record IDs and function namespaces remain literal; inputs become SDK variables.
+-- Bind inputs as SDK variables. Keep record IDs and function namespaces literal.
 -- @param name text = Bob O'Brien
 -- @param status text = shipped
 -- @param min_total int = 1000

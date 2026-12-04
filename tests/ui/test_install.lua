@@ -40,8 +40,7 @@ T['install_binary replaces an existing binary and leaves no temporary file'] = f
 end
 
 T['install_binary replaces a binary that is still running'] = function()
-  -- Writing through a running executable is a Linux behavior; elsewhere there is nothing
-  -- to reproduce.
+  -- Exercise Linux's restriction on overwriting a running executable.
   if vim.fn.has('linux') ~= 1 then
     return
   end

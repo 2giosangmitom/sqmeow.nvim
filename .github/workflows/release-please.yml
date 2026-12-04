@@ -18,11 +18,10 @@ jobs:
       tag: ${{ steps.release.outputs.tag_name }}
 
     steps:
-      # GitHub starts no workflow for events made with the workflow's own token, so the release PR
-      # (titled `chore(release): v<version>`) only gets its release build in `release.yml` when
-      # it is opened and pushed with `RELEASE_PLEASE_TOKEN`: a fine-grained PAT or GitHub App
-      # token with contents and pull-requests write access. Without it, release-please still
-      # works but the release PR is not built until the release itself.
+      # GitHub suppresses workflow runs triggered by its default token. To build the release
+      # PR (`chore(release): v<version>`) in `release.yml`, open and push it with
+      # `RELEASE_PLEASE_TOKEN`: a fine-grained PAT or GitHub App token with contents and
+      # pull-requests write access. The final release still builds without this token.
       - uses: googleapis/release-please-action@v5
         id: release
         with:
@@ -34,7 +33,7 @@ jobs:
         if: steps.release.outputs.pr
         with:
           ref: ${{ fromJson(steps.release.outputs.pr).headBranchName }}
-          # The same token, so the Cargo.lock push below also rebuilds the release PR.
+          # Use the same token so the Cargo.lock push also triggers the release PR build.
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
 
       - uses: dtolnay/rust-toolchain@stable
@@ -53,9 +52,8 @@ jobs:
           git commit -m 'chore: sync Cargo.lock with the released version' -- Cargo.lock
           git push
 
-  # The release tag is created by release-please, so it is built and published from here rather
-  # than by a tag-push trigger, which would not fire for the workflow token and would publish
-  # twice for a PAT.
+  # Build and publish here when release-please creates the tag. A tag-push trigger would
+  # skip workflow-token pushes and publish twice for a PAT.
   release:
     name: release
     needs: release-please

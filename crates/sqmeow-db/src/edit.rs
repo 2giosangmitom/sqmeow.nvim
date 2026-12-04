@@ -176,16 +176,16 @@ impl From<&str> for Value {
 /// Everything staged against one result.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
-    /// A row, and the cells in it that changed.
+    /// Changed cells by row.
     pub updates: Vec<(usize, Vec<(usize, Value)>)>,
     /// Rows to remove.
     pub deletes: Vec<usize>,
-    /// New rows, each the cells given a value.
+    /// New rows with values for their supplied columns.
     pub inserts: Vec<Vec<(usize, Value)>>,
 }
 
 impl Changes {
-    /// The updates, less those to a row that is also being deleted.
+    /// Nonempty updates to rows that are not being deleted.
     pub fn live_updates(&self) -> impl Iterator<Item = &(usize, Vec<(usize, Value)>)> {
         self.updates
             .iter()
@@ -193,14 +193,14 @@ impl Changes {
     }
 }
 
-/// The error for a result nothing can be written back to.
+/// The error for a result without an editable source.
 pub fn not_editable() -> Error {
     Error::driver(
         "this result cannot be edited: its rows cannot be traced back to where they are stored",
     )
 }
 
-/// Refuse a row the result does not hold.
+/// Reject a row index outside the retained result.
 pub fn check_row(result: &ResultSet, row: usize) -> Result<()> {
     if row < result.row_count() {
         Ok(())
@@ -223,8 +223,8 @@ pub fn check_column(source: &Source, result: &ResultSet, column: usize) -> Resul
     Err(Error::driver(format!("`{name}` cannot be edited")))
 }
 
-/// Append the rows inserts returned into `result`'s one table that it does not hold yet, so a new row
-/// the query does not select is still shown. Answers with how many were added.
+/// Append newly inserted rows missing from a single-table result. This shows
+/// inserts the query did not select. Return the number appended.
 pub fn append_inserted(result: &mut ResultSet, dialect: Dialect, inserted: &[ResultSet]) -> usize {
     let Some(Source::Tables(tables)) = result.source() else {
         return 0;

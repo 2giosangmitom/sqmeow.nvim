@@ -1,6 +1,6 @@
 //! Runs the sqmeow.nvim database engine.
 //!
-//! The binary reads msgpack-rpc from stdin and serves requests through
+//! The binary reads MessagePack-RPC from stdin and serves requests through
 //! [`Core`]. Pass `--version` to print the engine version without starting
 //! the async runtime.
 //!
@@ -21,8 +21,7 @@ use tracing_subscriber::EnvFilter;
 use crate::server::Core;
 
 fn main() -> std::process::ExitCode {
-    // `--version` lets the installer check a binary it did not download, without the cost and the
-    // side effects of opening a channel to it.
+    // Let the installer check an existing binary without starting an RPC session.
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
         println!("sqmeow-core {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
@@ -54,9 +53,9 @@ async fn serve() {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "sqmeow-core started");
 
     tokio::select! {
-        // The editor closed the channel, which is the usual way a session ends.
+        // The editor closed the channel normally.
         () = connection.serve(Arc::clone(&core)) => tracing::debug!("channel closed"),
-        // The plugin asked to stop, so the editor is still there and expects us to exit.
+        // The editor requested shutdown.
         () = shutdown.notified() => tracing::debug!("shutdown requested"),
     }
 }

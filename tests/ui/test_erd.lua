@@ -232,7 +232,7 @@ T['an answer for an older read is dropped'] = function()
   erd.actions.focus()
   erd.actions.refresh()
   eq(#pending, 2)
-  -- The later read answers first; the earlier one arriving after must not replace it.
+  -- Ignore the older reply when it arrives after the newer one.
   pending[2].callback(shop({ relation = 'users', hops = 1 }))
   local lines = vim.deepcopy(erd.state().drawing.picture.lines)
   local stale = shop()

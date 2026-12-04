@@ -152,7 +152,7 @@ end
 function M.archive_url(version, triple)
   if not version then
     -- A plugin manager can update the checkout while Lua modules still hold the old version.
-    -- Read the manifest on every install rather than consulting the cached RPC module.
+    -- Read the manifest again in case an update changed the version.
     local path = vim.fs.joinpath(root, '.release-please-manifest.json')
     local ok, manifest = pcall(function()
       return vim.json.decode(table.concat(vim.fn.readfile(path), '\n'))
@@ -334,8 +334,7 @@ function M.download(opts, callback)
 
       advance('unpacking', 'unpacking ' .. M.binary)
 
-      -- Unpack beside the download rather than into the bin directory, so a running
-      -- engine is never opened for writing while the archive is extracted.
+      -- Extract to a temporary directory without writing to the running engine's binary.
       local staging = vim.fn.tempname()
       vim.fn.mkdir(staging, 'p')
       M.unpack(archive, staging, function(unpacked, unpack_err)
@@ -487,7 +486,6 @@ function M.install(opts)
     done, installed, failure = true, path, err
   end
 
-  -- Nothing is said at the start.
   if opts.method == 'cargo' then
     M.build(settle)
   elseif opts.method then
@@ -497,7 +495,6 @@ function M.install(opts)
       if path then
         return settle(path)
       end
-      -- Building is the fallback rather than the first try.
       M.build(function(built, build_err)
         if built then
           return settle(built)

@@ -53,7 +53,7 @@ pub struct SurrealAdapter {
     /// The database queries run on. `USE DB` changes it.
     database: Arc<RwLock<String>>,
     execution: Arc<tokio::sync::Mutex<()>>,
-    /// Whether the URL named no database, so the drawer lists every one in the namespace.
+    /// Whether the URL omitted the database and the drawer should list the namespace's databases.
     cluster: bool,
 }
 
@@ -593,8 +593,7 @@ fn use_target(statement: &str) -> Option<(Option<String>, Option<String>)> {
     (namespace.is_some() || database.is_some()).then_some((namespace, database))
 }
 
-/// The first error a response holds: a `THROW` or the statement that failed, rather than the
-/// statements a failed transaction skipped.
+/// Prefer a `THROW` or the first failed statement over errors from skipped statements.
 fn first_error(errors: &mut std::collections::HashMap<usize, surrealdb::Error>) -> Option<String> {
     let mut errors: Vec<(usize, surrealdb::Error)> = errors.drain().collect();
     errors.sort_by_key(|(index, _)| *index);
@@ -689,7 +688,7 @@ fn plan(result: &ResultSet, changes: &Changes) -> Result<Vec<String>> {
     Ok(statements)
 }
 
-/// A value typed into a cell, as SurrealQL: JSON where it reads as JSON, and a string otherwise.
+/// Format cell input as SurrealQL. Use its JSON value if valid, or quote it as text.
 fn literal(value: &edit::Value) -> String {
     match value {
         edit::Value::Null => "NULL".to_owned(),
@@ -942,7 +941,7 @@ fn field_nodes(records: &[Value]) -> Vec<ColumnNode> {
             match columns.iter_mut().find(|column| &column.name == name) {
                 Some(column) => {
                     column.nullable |= null;
-                    // A null says nothing about the type, so the first value that is not one does.
+                    // Infer the column type from the first non-null value.
                     if column.type_name == "null" && !null {
                         type_name(value).clone_into(&mut column.type_name);
                     }

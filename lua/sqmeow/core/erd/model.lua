@@ -1,5 +1,5 @@
---- Relationship facts shared by the diagram renderers: which table a foreign key points at,
---- and whether each end is optional, unique, or identifying. Pure: no RPC, no editor state.
+--- Resolve foreign-key endpoints and their cardinality for both diagram renderers.
+--- This module needs no RPC or editor state.
 
 local M = {}
 
@@ -16,8 +16,8 @@ local function key(schema, relation)
   return schema .. '\0' .. relation
 end
 
---- An index key as a column name. Index keys can be SQL, as PostgreSQL's quote mixed-case
---- names; catalog column names never are, so only index keys pass through here.
+--- Unquote SQL identifiers returned as index keys. Catalog column names are
+--- already plain names.
 ---@param name string
 ---@return string
 function M.unquote(name)
@@ -25,7 +25,7 @@ function M.unquote(name)
   return inner and inner:gsub('""', '"') or name
 end
 
---- Find a table's columns by name: an exact match, else the only case-insensitive one.
+--- Look up a column by exact name, then by an unambiguous case-insensitive match.
 ---@param tbl sqmeow.SchemaTable
 ---@return fun(name: string|nil): table|nil
 function M.column_finder(tbl)
@@ -95,8 +95,8 @@ end
 ---@field columns table<table, true>
 ---@field collations table<table, string> Collation of each column, where the adapter says.
 
---- The keys that hold a value at most once: the primary key and every full unique index.
---- A partial index leaves rows outside its predicate free to repeat, so it is no key.
+--- Collect the primary key and full unique indexes. A partial index only
+--- guarantees uniqueness for rows that match its predicate.
 ---@param tbl sqmeow.SchemaTable
 ---@param find fun(name: string|nil): table|nil
 ---@return sqmeow.ErdKey[]
@@ -122,9 +122,8 @@ function M.unique_keys(tbl, find)
   return keys
 end
 
---- The columns unique on their own: a full single-column unique index that is not the
---- primary key. A composite key does not make each member unique, and a partial index
---- only among the rows it covers.
+--- Find columns with their own full unique index, excluding primary keys.
+--- Composite and partial indexes do not establish whole-column uniqueness.
 ---@param tbl sqmeow.SchemaTable
 ---@param find fun(name: string|nil): table|nil
 ---@return table<table, true>
@@ -166,10 +165,9 @@ function M.catalog(tables)
   local qualify = vim.tbl_count(schemas) > 1
 
   return {
-    --- The table a foreign key references. The catalog's `target_schema` and
-    --- `target_relation` decide when present; hand-built input may give only `target`:
-    --- `relation` in the child's schema, or `schema.relation`. An unqualified name may
-    --- contain dots itself, so it is tried whole first.
+    --- Resolve the foreign key from `target_schema` and `target_relation` when present.
+    --- For a custom `target`, try the full name in the child's schema before
+    --- splitting it at a dot. Unqualified names can contain dots.
     find = function(child, fk)
       if (fk.target_relation or '') ~= '' then
         local target_schema = (fk.target_schema or '') ~= '' and fk.target_schema or child.schema

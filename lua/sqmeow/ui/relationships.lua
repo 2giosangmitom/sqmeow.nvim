@@ -1,5 +1,5 @@
---- Browse declared foreign keys one table at a time; never query selected row values.
---- No cardinality or many-to-many inference.
+--- Browse foreign keys declared on one table at a time. The browser reads
+--- metadata only and does not infer cardinality or many-to-many relationships.
 
 local M = {}
 
@@ -31,7 +31,7 @@ end
 ---@return table<integer, table> targets Table to browse for each selectable line.
 function M.lines(payload)
   local lines, targets = {}, {}
-  -- The request identity stays unqualified; metadata names use the resolved schema.
+  -- Keep the original request name; display metadata with the resolved schema.
   local resolved_schema = payload.resolved_schema or payload.schema
   local resolved_relation = payload.resolved_relation or payload.relation
   for _, direction in ipairs({ 'Belongs to', 'Referenced by' }) do
@@ -113,7 +113,7 @@ local function selected()
   end
 end
 
---- Request only the selected endpoint, so cycles and self-references are safe.
+--- Request just the selected endpoint to avoid recursive walks through cycles.
 function M.actions.browse()
   local conn_id, schema, relation = selected()
   if conn_id and schema and relation then
@@ -231,8 +231,8 @@ end
 ---@param drilldown sqmeow.FollowSpec
 ---@param choice { parts: string[], columns: { index: integer, column: string, source: string }[] }
 local function execute_drilldown(drilldown, choice)
-  -- The engine reads the retained cells, so types, exact digits, aliases, and dialect
-  -- quoting stay right even when the grid shows escaped text.
+  -- Use retained cells and column metadata to preserve types, exact digits,
+  -- aliases, and dialect quoting even when the grid escapes text.
   local conditions, err = require('sqmeow.rpc.client').request('key_conditions', {
     call_id = drilldown.call_id,
     row = drilldown.row,

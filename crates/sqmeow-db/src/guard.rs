@@ -93,12 +93,11 @@ const MONGO_READS: &[&str] = &[
     "explain",
 ];
 
-/// Returns a description of what `statement` would destroy, if anything.
+/// Describe what `statement` may destroy.
 ///
-/// Used to prompt for confirmation before destructive statements. This is a conservative
-/// lexical heuristic, not a database authorization boundary: dialect grammar and server-side
-/// functions can make a statement's effects impossible to infer reliably from its text. Enforce
-/// permissions at the database as well when statements are untrusted.
+/// Use this lexical check to decide when to prompt for confirmation. Dialect
+/// syntax and server-side functions can hide a statement's effects from the
+/// scanner. Enforce permissions in the database for untrusted statements.
 pub fn danger(dialect: Dialect, statement: &str) -> Option<String> {
     match dialect {
         Dialect::Redis => {
@@ -185,9 +184,9 @@ pub fn danger(dialect: Dialect, statement: &str) -> Option<String> {
 
 /// Returns whether `statement` may change data or schema.
 ///
-/// Used to block writes on read-only connections when the backend cannot enforce a read-only
-/// session. Unknown command forms are treated as writes. The scanner is intentionally
-/// conservative, but it cannot replace database credentials that lack write privileges.
+/// Block writes when a backend cannot enforce a read-only session. Treat
+/// unknown commands as writes. Use database credentials without write
+/// privileges to enforce read-only access.
 pub fn writes(dialect: Dialect, statement: &str) -> bool {
     match dialect {
         Dialect::Redis => !REDIS_READS.contains(&first_word(statement).as_str()),
@@ -283,7 +282,7 @@ pub fn writes(dialect: Dialect, statement: &str) -> bool {
     }
 }
 
-/// Whether a top-level `WHERE` narrows the rows, rather than being missing or always true.
+/// Whether a top-level `WHERE` clause limits which rows the statement affects.
 fn narrows(words: &[(String, usize)]) -> bool {
     let Some(at) = words
         .iter()
@@ -362,12 +361,10 @@ fn mongo_danger(statement: &str) -> Option<String> {
     None
 }
 
-/// The words of a statement outside quotes and comments, in lower case, each with how deep in
-/// parentheses it sits.
+/// Lowercase words outside quotes and comments, with their parenthesis depth.
 ///
-/// This lightweight tokenizer exists for safety checks and query-shape decisions, not to validate
-/// SQL syntax. It preserves neither punctuation nor source positions; consumers should not use it
-/// to rewrite a statement.
+/// Use these tokens for statement checks and query classification. This
+/// tokenizer does not validate syntax or preserve punctuation or positions.
 pub fn words(dialect: Dialect, statement: &str) -> Vec<(String, usize)> {
     let mut words = Vec::new();
     let mut word = String::new();

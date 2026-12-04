@@ -102,7 +102,7 @@ T['structure reports partial indexes collations and implicit references'] = func
   local key = child.foreign_keys[1]
   eq(key.target, 'parent')
   eq({ key.target_schema, key.target_relation }, { 'main', 'Parent' })
-  -- `references parent` names no column, so it points at the primary key.
+  -- `references parent` defaults to the parent's primary key.
   eq(key.referenced, { 'code' })
   local code = vim.iter(child.columns):find(function(column)
     return column.name == 'code'
@@ -180,7 +180,7 @@ T['a select from one table is edited through its primary key'] = function()
   eq(result.source and result.source.kind, 'table')
   local source = result.source.tables[1]
   eq(source.name, 'people')
-  -- The alias is written back to the column it names, and the expression cannot be written.
+  -- Write the alias back to its source column. Computed columns are read-only.
   eq(
     vim.iter(source.columns):find(function(entry)
       return entry.index == 1

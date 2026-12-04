@@ -1,8 +1,8 @@
 --- Draw an ERD layout as lines of text. Pure: no editor state.
 ---
---- Lines are kept as the directions they leave each cell in, and only turned into glyphs at
---- the end, so a crossing becomes `┼` and a branch `├` or `┬` whatever order they were
---- drawn in. Each cell also remembers what it shows, so highlights can be laid over it.
+--- Store the directions a line leaves each cell. Convert them to glyphs after
+--- routing so crossings and branches render the same in any drawing order.
+--- Each cell also stores what it represents for highlighting.
 
 local M = {}
 

@@ -1,4 +1,6 @@
-/// Represents an error returned when talking to a database.
+//! Error types returned by database adapters and SQL helpers.
+
+/// Error returned when interacting with a database or connection URL.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The driver rejected something.

@@ -1,5 +1,5 @@
-# Toolchain and tasks. `mise install` sets up everything below; `mise run <task>` runs what CI runs.
-# SQLite links against the system libsqlite3 (install its development package).
+# `mise install` sets up the toolchain. CI runs the tasks defined here.
+# Install the system libsqlite3 development package for local builds.
 
 [settings]
 lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64"]
@@ -11,9 +11,9 @@ stylua = "2"
 "aqua:Kampfkarren/selene" = "0.32"
 lua-language-server = "3"
 
-# DuckDB C library and headers for dev builds. Keep the tag in step with the duckdb crate: its
-# version encodes DuckDB's as 1.MMmmpp, so 1.20000.x targets DuckDB v2.0.0. Each archive is flat:
-# the shared library sits next to duckdb.h.
+# Match the DuckDB C library to the Rust crate. The crate encodes DuckDB's
+# version as 1.MMmmpp, so 1.20000.x targets v2.0.0. The archive puts the shared
+# library next to duckdb.h.
 [tools."github:duckdb/duckdb"]
 version = "2.0.0"
 
@@ -27,12 +27,12 @@ windows-x64 = { asset_pattern = "duckdb-shared-libs-windows-amd64.tar.gz" }
 [env]
 DUCKDB_LIB_DIR = { value = "{{ tools['github:duckdb/duckdb'].path }}", tools = true }
 DUCKDB_INCLUDE_DIR = { value = "{{ tools['github:duckdb/duckdb'].path }}", tools = true }
-# The dynamically linked engine loads libduckdb at runtime too.
+# Put libduckdb on the loader path for development builds.
 LD_LIBRARY_PATH = { value = "{{ tools['github:duckdb/duckdb'].path }}{% set p = get_env(name='LD_LIBRARY_PATH', default='') %}{% if p %}:{{ p }}{% endif %}", tools = true }
 DYLD_LIBRARY_PATH = { value = "{{ tools['github:duckdb/duckdb'].path }}{% set p = get_env(name='DYLD_LIBRARY_PATH', default='') %}{% if p %}:{{ p }}{% endif %}", tools = true }
 
-# Every cargo invocation appends $SQMEOW_CARGO_FLAGS (e.g. `-j 1` on low-memory machines). Dev
-# builds link the external SQLite and DuckDB above; only the dist-build tasks enable `bundled`.
+# Cargo tasks append $SQMEOW_CARGO_FLAGS (e.g. `-j 1` on low-memory machines).
+# Development builds link shared SQLite and DuckDB. Only dist-build enables `bundled`.
 
 [tasks.build]
 description = "Compile the engine in release mode, which the plugin prefers to load"
@@ -101,7 +101,7 @@ run = [
 
 [tasks.test]
 description = "Run Rust unit tests, Lua UI tests and the integration suite"
-# In sequence: the suites share one cargo target and parallel builds exhaust memory.
+# Run suites in order. Their builds share a Cargo target directory and can exhaust memory in parallel.
 run = [{ task = "test:rust" }, { task = "test:ui" }, { task = "test:integration" }]
 
 [tasks."test:rust"]
@@ -111,9 +111,8 @@ run = "cargo test ${SQMEOW_CARGO_FLAGS:-}"
 [tasks."test:ui"]
 description = "Lua mini.test suite against a headless Neovim"
 depends = ["build:debug"]
-# The plugin loads a release build before a debug one, so one left over from `mise run build` is what
-# the suite would test; keep it current. tests/ui/minit.lua installs the plugins the suite needs
-# under .tests/ and gives it a data directory of its own.
+# Rebuild any existing release engine because the plugin loads it before the debug engine.
+# tests/ui/minit.lua installs test plugins under .tests/ and uses an isolated data directory.
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -130,7 +129,7 @@ usage = '''
 arg "[dialect]" help="Test file to run (e.g. postgres, sqlite, or explain)"
 arg "[case]" help="Filter cases in that file by a literal substring"
 '''
-# Like test:ui, keep any existing release engine current, since it takes precedence.
+# Rebuild any existing release engine because the plugin loads it first.
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -163,9 +162,8 @@ run = "git diff --exit-code doc/"
 
 [tasks."db:up"]
 description = "Start the database servers used by the integration tests"
-# `--wait` reports a failed start as a bare "container ... exited (1)". Dump the containers and their
-# logs so the reason is in the CI output, and bound the wait so a wedged healthcheck cannot hold the
-# job open.
+# `--wait` gives little detail on failure. Print container status and logs, and
+# set a deadline so a stuck health check cannot hold CI open.
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -182,5 +180,5 @@ run = "docker compose down -v"
 
 [tasks.ci]
 description = "Everything CI runs: lint, test and docs:check"
-# In order: docs:check fetches the plugins under .tests/ that LuaLS needs for lint:lua.
+# Run docs:check first to fetch the plugins that LuaLS needs for lint:lua.
 run = [{ task = "docs:check" }, { task = "lint" }, { task = "test" }]

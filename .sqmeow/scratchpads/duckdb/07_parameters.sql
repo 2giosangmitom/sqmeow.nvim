@@ -1,5 +1,5 @@
 -- Run after 04_update and before 06_cleanup.
--- Annotations are optional; without them input types are inferred.
+-- Omit annotations to let sqmeow infer types from input.
 -- @param customer_id int = 2
 -- @param min_total int = 1000
 -- @param status text = shipped

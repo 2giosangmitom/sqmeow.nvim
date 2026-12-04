@@ -1,6 +1,6 @@
 //! Classifies column types and key kinds.
 
-/// What kind of value a column holds, as a small closed set.
+/// Database-independent column type class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TypeClass {
     Text,
@@ -12,7 +12,7 @@ pub enum TypeClass {
     Uuid,
     /// A blob, a `bytea`, a `varbinary`.
     Binary,
-    /// Nothing above, including a SQLite column declared with no type at all.
+    /// An unknown or undeclared type, such as an untyped SQLite column.
     #[default]
     Unknown,
 }
@@ -32,7 +32,7 @@ impl TypeClass {
         }
     }
 
-    /// Resolve the name the protocol carries back to a class.
+    /// Decode a type class from its protocol name.
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "text" => Some(Self::Text),
@@ -47,7 +47,7 @@ impl TypeClass {
         }
     }
 
-    /// Classify a type name, however the database spelled it.
+    /// Map a database type name to its class.
     pub fn from_type_name(raw: &str) -> Self {
         let name = normalize_type_name(raw);
 
@@ -148,7 +148,7 @@ impl TypeClass {
     }
 }
 
-/// Reduce a type name to the part worth matching on.
+/// Extract the base type name for matching.
 pub(crate) fn normalize_type_name(raw: &str) -> String {
     let mut name = raw.trim();
     if let Some((head, _)) = name.split_once('(') {

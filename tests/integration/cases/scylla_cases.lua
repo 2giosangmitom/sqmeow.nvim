@@ -139,7 +139,7 @@ local function scylla_cases(T, ctx)
     assert(written, 'the first write must reach the server before cancellation')
     db.cancel(held.call_id)
     local done = db.apply_wait(handle)
-    -- Writes already sent cannot be taken back, so the outcome says how far it got.
+    -- Report partial application when cancellation follows a committed write.
     assert(done.error, 'a cancelled apply reports it')
     assert(not vim.startswith(done.error, 'nothing was applied'), done.error)
     local sent, total = done.error:match('(%d+) of (%d+)')

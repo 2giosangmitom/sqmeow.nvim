@@ -129,7 +129,7 @@ function M.apply()
   if not (bar and grid) then
     return
   end
-  -- Accepts a completion rather than filtering with half a word.
+  -- Accept the completion before applying the filter.
   if vim.fn.pumvisible() == 1 then
     return vim.api.nvim_feedkeys(vim.keycode('<C-y>'), 'n', false)
   end

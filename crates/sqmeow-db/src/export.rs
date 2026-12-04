@@ -21,7 +21,7 @@ pub struct Sql {
     pub dialect: Dialect,
     /// The table to insert into, else the table the rows came from.
     pub table: Option<String>,
-    /// Many rows per `INSERT` rather than one each.
+    /// Combine rows in a single `INSERT`.
     pub batch: bool,
     /// Start with a `CREATE TABLE` for the columns written.
     pub create: bool,
@@ -295,9 +295,9 @@ fn value(cell: &Cell) -> serde_json::Value {
         Cell::Int(number) => serde_json::Value::from(*number),
         Cell::Float(number) => serde_json::Number::from_f64(*number)
             .map(serde_json::Value::Number)
-            // NaN and the infinities have no JSON form, so they travel as their text.
+            // Encode NaN and infinities as strings; JSON has no numeric form for them.
             .unwrap_or_else(|| serde_json::Value::from(cell.text("").into_owned())),
-        // Already JSON: parse it so it nests as structure rather than as a quoted string.
+        // Parse existing JSON so arrays and objects remain structured.
         Cell::Json(text) => {
             serde_json::from_str(text).unwrap_or_else(|_| serde_json::Value::from(text.clone()))
         }

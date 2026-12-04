@@ -1,14 +1,13 @@
 --- Connections from the nearest project's TOML file.
 ---
 --- Lua discovers files and validates fields; the engine decodes TOML and rejects exec directives.
---- Loading is read-only and uncached so directory/config changes are visible on
---- the next source read. A malformed entry rejects the whole project source.
+--- Reload from disk on each read to pick up directory and config changes.
+--- A malformed entry invalidates the whole project source.
 
 local M = {}
 
---- Find the nearest config, starting at the window's working directory on each load.
---- Uses getcwd(), including :lcd/:tcd, rather than the current buffer's directory.
---- Stops at the first existing candidate; it does not merge ancestor configs.
+--- Search upward from `getcwd()`, respecting `:lcd` and `:tcd`.
+--- Use the first config found without merging ancestor configs.
 ---@return string|nil path Absolute config path, or nil if no candidate exists.
 function M.path()
   local directory = vim.fn.getcwd()

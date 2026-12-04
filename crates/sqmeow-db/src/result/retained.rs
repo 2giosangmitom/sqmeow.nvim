@@ -41,10 +41,9 @@ pub(super) fn column(name: &str, cells: Vec<RetainedCell>) -> Column {
     object(name, cells)
 }
 
-/// Large string-view builders retain spare capacity in their growing buffers.
-/// Polars' Arrow compatibility conversion packs the bytes into one buffer;
-/// importing it restores native String storage without changing values/nulls.
-/// Pay this one-time copy only for substantial out-of-line text, before sharing.
+/// Compact large out-of-line string buffers before sharing them. Convert
+/// through offset-based Arrow to pack the bytes, then import them back into
+/// native String storage without changing values or nulls.
 fn compact_text(series: Series) -> Series {
     const MIN_BUFFER_BYTES: usize = 1024 * 1024;
     // Bound the transient copy. Larger columns already benefit from native
@@ -53,9 +52,8 @@ fn compact_text(series: Series) -> Series {
     if series.str().is_ok_and(|strings| {
         strings.downcast_iter().any(|array| {
             let buffer_bytes = array.total_buffer_len();
-            // Offset-based Arrow export also copies inline strings into the
-            // byte buffer. Skip inline-heavy columns rather than duplicate
-            // substantial text that already fits inside native views.
+            // Skip inline-heavy columns: this Arrow format copies inline
+            // strings into the byte buffer too.
             let inline_bytes = array.total_bytes_len().saturating_sub(buffer_bytes);
             (MIN_BUFFER_BYTES..=MAX_BUFFER_BYTES).contains(&buffer_bytes)
                 && inline_bytes <= buffer_bytes / 8
@@ -66,8 +64,8 @@ fn compact_text(series: Series) -> Series {
             series.to_arrow(0, CompatLevel::oldest()),
         )
         .expect("native text Arrow roundtrip");
-        // Arrow import leaves string-byte statistics lazy. Populate them before
-        // views clone the array, rather than scanning it during cache admission.
+        // Compute string-byte statistics before views clone the array so
+        // admitting it to the cache does not need another scan.
         let _ = compacted.estimated_size();
         compacted
     } else {

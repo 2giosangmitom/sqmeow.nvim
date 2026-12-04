@@ -81,7 +81,7 @@ function M.connected(connection)
   end
   pending[connection.name] = nil
 
-  -- Shallowest first, so a level is asked for before the levels inside it.
+  -- Restore expanded parents before their children.
   table.sort(paths, function(left, right)
     return #left < #right
   end)

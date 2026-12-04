@@ -210,7 +210,7 @@ local function schema_tables(conn_id, schema, done)
   end)
 end
 
---- The table `relation` names in `tables`: an exact match, else the only case-insensitive one.
+--- Find `relation` by exact name, then by an unambiguous case-insensitive match.
 ---@param tables { schema: string, relation: string }[]
 ---@param relation string
 ---@return { schema: string, relation: string }|nil

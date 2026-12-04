@@ -1,13 +1,13 @@
 //! Database adapters for sqmeow.nvim.
 //!
-//! Each adapter implements [`sqmeow_db::adapter::Adapter`] for one dialect. The
-//! [`Backend`] box erases the concrete type so the engine can hold a
-//! heterogenous set of connections.
+//! Each adapter implements [`sqmeow_db::adapter::Adapter`] for one dialect.
+//! [`Backend`] hides the concrete type so the engine can store connections
+//! to different databases in the same collection.
 //!
-//! URL schemes select adapters; protocol-compatible databases share a family
-//! (for example PostgreSQL/CockroachDB and Redis/Dragonfly). Driver-specific
-//! configuration stays in each adapter. Secret expansion and SSH forwarding are
-//! handled by the engine before an adapter receives the connection URL.
+//! The URL scheme selects an adapter. Databases that share a protocol can
+//! share an adapter, as PostgreSQL and CockroachDB do. Each adapter configures
+//! its driver. The engine expands secrets and sets up SSH forwarding before
+//! passing the URL to the adapter.
 
 mod clickhouse;
 mod conn;
@@ -81,8 +81,7 @@ where
     }
 }
 
-// `self::`, because a bare `clickhouse`, `duckdb`, `mongodb`, `redis` or `surrealdb` would also
-// name the driver crate.
+// Qualify local modules with `self::` to distinguish them from driver crates.
 use self::clickhouse::ClickHouseAdapter;
 use self::duckdb::DuckDbAdapter;
 use self::mongodb::MongoAdapter;
@@ -160,7 +159,7 @@ impl Backend {
     /// connection error for invalid options, authentication, or network failure.
     /// The URL must already have templates expanded and tunnel addresses applied.
     pub async fn connect_to(url: &str, database: Option<&str>, read_only: bool) -> Result<Self> {
-        // More than one crypto backend is linked in, so rustls cannot pick one by itself.
+        // Select the rustls crypto provider explicitly when several are linked.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let dialect =
             Dialect::from_url(url).ok_or_else(|| Error::UnsupportedUrl(url.to_owned()))?;
@@ -187,7 +186,7 @@ impl Backend {
     ///
     /// # Errors
     ///
-    /// Fails when any definition is missing or blank, rather than returning it.
+    /// Reject missing or blank definitions.
     pub async fn routine_source(
         &self,
         schema: &str,

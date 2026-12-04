@@ -1,3 +1,5 @@
+//! Outbound MessagePack-RPC client for sending notifications and replies.
+
 use rmpv::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -6,8 +8,8 @@ use crate::rpc::message::Message;
 
 /// Sends notifications and responses to the peer.
 ///
-/// Holds the outbound channel. Cloning shares the same channel.
-/// The engine never calls the peer and waits; it only notifies and responds.
+/// Clones share the outbound channel. The engine sends notifications and
+/// replies; it does not initiate requests.
 #[derive(Clone)]
 pub struct Client {
     outgoing: UnboundedSender<Message>,
@@ -31,9 +33,7 @@ impl Client {
         })
     }
 
-    /// Responds to a request the peer made.
-    ///
-    /// Sends a msgpack-rpc response frame with the given `msgid`.
+    /// Sends a response for the request with the given `msgid`.
     ///
     /// # Errors
     ///

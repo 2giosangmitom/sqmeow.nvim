@@ -1,5 +1,5 @@
--- Run before 06_cleanup. Buffer execution prompts once per distinct name.
--- Statement/range execution uses these declarations even outside the selection.
+-- Run before 06_cleanup. sqmeow prompts once per parameter name per run.
+-- These declarations also apply when you run a statement or a selection.
 -- @param customer_id int = 2
 -- @param min_total int = 1000
 -- @param status text = shipped
@@ -18,6 +18,6 @@ ORDER BY o.id;
 SELECT id, name, note FROM sqmeow_customers
 WHERE id = :customer_id AND (:optional_note IS NULL OR note = :optional_note);
 
--- Literal colons and PostgreSQL casts must not become extra prompts.
+-- Colons in string literals and :: casts do not start parameters.
 SELECT ':not_a_parameter' AS literal_text, :customer_id::bigint AS first_id,
        :customer_id AS repeated_id, :optional_note AS nullable_text;

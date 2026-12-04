@@ -1,26 +1,17 @@
-<!--
-PR titles use Conventional Commits: feat:, fix:, perf:, refactor:, docs:, test:,
-chore:, ci:. release-please builds CHANGELOG.md from them.
--->
+<!-- Write the PR title in Conventional Commits format. -->
 
 ## Summary
 
-<!-- What changed, and why? Link the issue this closes. Remove `Closes #` if there is no issue. -->
+<!-- Describe what changed and why. -->
+
+## Linked issues
+
+<!-- Use `Closes #123` to resolve an issue or `Refs #123` to reference it.
+Delete this section if the PR has no linked issues. -->
 
 Closes #
 
-## Type of change
-
-- [ ] Bug fix
-- [ ] New feature
-- [ ] Performance improvement
-- [ ] Refactor
-- [ ] Documentation
-- [ ] Tests or CI
-- [ ] Other (describe in Summary)
-
 ## Breaking changes
 
-<!-- What must users change when upgrading? -->
-
-None.
+<!-- List breaking changes and the steps users need to take.
+Delete this section if there are no breaking changes. -->

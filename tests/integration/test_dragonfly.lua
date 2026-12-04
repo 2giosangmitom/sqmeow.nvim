@@ -11,7 +11,7 @@ local T, ctx = suite.new(server_url('dragonfly'))
 redis_cases(T, ctx)
 
 T['the server really is dragonfly'] = function()
-  -- Otherwise a URL pointed at a Redis server would pass every case above and prove nothing.
+  -- Verify the endpoint is Dragonfly; Redis would also pass the shared cases.
   local info = db.run('INFO server')
   local cell = (info.cells[1] or {})[1]
   contains(cell and cell.value, 'dragonfly_version')

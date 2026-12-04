@@ -180,9 +180,8 @@ function M.read(bufnr, line, col, row)
     end
   end
 
-  -- An open qualifier dot makes the grammar swallow the FROM that follows, as in
-  -- `SELECT t.` on one line and `FROM users t` on the next. Reparse a copy with
-  -- every such dot completed; one byte replaces another, so offsets still line up.
+  -- An unfinished qualifier such as `SELECT t.` can hide the next line's FROM
+  -- clause from the parser. Replace such dots in a copy without shifting byte offsets.
   if name and line:sub(col, col) == '.' then
     local text = line
     if row and bufnr and vim.api.nvim_buf_is_valid(bufnr) then

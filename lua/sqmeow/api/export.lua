@@ -1,5 +1,4 @@
--- Export helper, standalone so callers require it directly.
--- No re-export through sqmeow.api.
+-- Require this module directly.
 
 local M = {}
 
@@ -10,9 +9,9 @@ local function engine()
   return require('sqmeow.rpc.client')
 end
 
---- Export kept rows to a file or clipboard, async.
---- No `path`/`clipboard`: opens a preview dialog. Uses visible columns and the
---- current view unless `all` is true. Never reruns the query.
+--- Export retained rows to a file or the clipboard asynchronously. If you
+--- give neither destination, open a preview. Export uses the visible columns
+--- and current view unless `all` is true. It never reruns the query.
 ---@param opts table|nil `format`: `csv` (default), `json`, or `sql`; `path`: file
 --- destination; `clipboard = true`: copy instead. `headers = false` omits CSV
 --- headers. `offset` (zero-based) and `limit` select rows. SQL options: `table`
@@ -27,7 +26,7 @@ function M.export(opts)
     return
   end
 
-  -- SQL is written for the database the rows came from.
+  -- Use the source database's SQL dialect.
   local dialect = call.dialect or (state.connections[call.conn_id] or {}).dialect
 
   --- Without a path the engine sends the text back, and `export:done` puts it on the clipboard.
@@ -64,7 +63,7 @@ function M.export(opts)
   local stem = (relation or connection):gsub('[^%w_-]', '_') .. os.date('_%Y%m%d_%H%M%S')
 
   local result = require('sqmeow.ui.result')
-  --- The preview's title, for the rows chosen.
+  --- Preview title for the chosen row range.
   local function title(values)
     local every = values.rows == 'All'
     local count = opts.limit or (not every and call.view_rows) or call.rows or 0
@@ -95,7 +94,7 @@ function M.export(opts)
   local function to_file(values)
     return values.destination ~= 'Clipboard'
   end
-  -- The file the last refused save would have replaced.
+  -- File awaiting overwrite confirmation.
   local confirmed
 
   local ok, err = require('sqmeow.ui.form').open({
@@ -108,7 +107,7 @@ function M.export(opts)
         key = 'headers',
         label = 'Include headers',
         checkbox = true,
-        -- JSON names every value by its column, so there is no header to leave out.
+        -- JSON uses column names as keys, without a separate header.
         enabled = function(values)
           return values.format == 'CSV'
         end,
@@ -152,7 +151,7 @@ function M.export(opts)
       create = 'no',
       rows = 'Shown',
     },
-    -- What will be written, in the format chosen.
+    -- Preview the selected rows in the chosen format.
     preview = {
       title = title,
       filetype = function(values)
@@ -230,31 +229,20 @@ function M.export(opts)
 end
 
 --- Render collected table structures as a Mermaid `erDiagram`.
---- Relationship lines run parent to child: the parent end is `||` when every
---- foreign key column is NOT NULL, else `|o`; the child end is `|o` when the
---- foreign key contains a primary key or full (not partial) unique index that
---- compares like the parent key, else `o{`. The line
---- is solid (`--`) when the key is part of the child's primary key and dotted
---- (`..`) otherwise. Columns carry `PK`, `FK` and single-column `UK` tags.
---- Foreign keys to tables outside `schema.tables` are tagged but draw no line.
---- Entity names are quoted; attribute names Mermaid cannot read, such as `fk`
---- or `line item`, are adjusted and kept distinct within their table.
----@param schema { tables: sqmeow.SchemaTable[] } From |sqmeow-schema|,
---- or built by hand.
----@param opts { path: string|nil, clipboard: boolean|nil }|nil `path`: write
---- the diagram to this file; `clipboard = true`: copy it to the unnamed
---- register and the system clipboard, warning when the clipboard did not take it.
+---
+--- Lines run parent to child (`||` NOT NULL parent, `|o` nullable/unique, `o{`
+--- many; `--` inside child PK, `..` outside). Columns carry `PK`, `FK`, and
+--- single-column `UK` tags.
+---@param schema { tables: sqmeow.SchemaTable[] } From |sqmeow-schema| or hand-built.
+---@param opts { path: string|nil, clipboard: boolean|nil }|nil Destination options.
 ---@return string mermaid
 ---@usage >lua
----   local started, err = require('sqmeow.api.view').schema({ schema = 'public' }, function(schema, e)
+---   require('sqmeow.api.view').schema({ schema = 'public' }, function(schema, err)
 ---     if not schema then
----       return vim.notify(e, vim.log.levels.ERROR)
+---       return vim.notify(err, vim.log.levels.ERROR)
 ---     end
 ---     require('sqmeow.api.export').mermaid(schema, { path = 'public.mmd' })
 ---   end)
----   if not started then
----     vim.notify(err, vim.log.levels.ERROR)
----   end
 --- <
 function M.mermaid(schema, opts)
   opts = opts or {}

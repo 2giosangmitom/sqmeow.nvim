@@ -71,7 +71,7 @@ fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
         .map(|(_, value)| value)
 }
 
-/// An array of zero-based indices, or `None` when there is none or it is empty.
+/// An array of zero-based indices. Missing or empty arrays return `None`.
 pub(super) fn indices(value: Option<&Value>) -> Option<Vec<usize>> {
     let indices: Vec<usize> = items(value)
         .into_iter()

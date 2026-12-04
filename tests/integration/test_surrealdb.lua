@@ -1,7 +1,7 @@
 -- The SurrealDB adapter through the plugin, the engine and a real server.
 --
--- The suite's connection is the namespace; each case works in a database of its own, opened as a
--- connection with `database` set, as the drawer opens one from a namespace.
+-- Share a namespace connection. Each case sets `database` to open a separate
+-- database as the drawer does.
 
 local MiniTest = require('mini.test')
 local db = require('tests.integration.helpers')

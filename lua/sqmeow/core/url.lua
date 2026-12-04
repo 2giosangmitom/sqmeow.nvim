@@ -178,7 +178,7 @@ function M.split(url)
     fields.database = database
     fields.tls = scheme:lower() == 'surrealdbs' and 'yes' or 'no'
   end
-  -- The same for MongoDB's SRV lookup, which an edited connection would otherwise lose.
+  -- Preserve MongoDB's SRV lookup when editing a connection.
   if dialect == 'mongodb' then
     fields.srv = scheme:lower() == 'mongodb+srv' and 'yes' or 'no'
   end
@@ -276,7 +276,7 @@ function M.build(dialect, values)
   local path = value('database')
   if dialect == 'surrealdb' then
     scheme = value('tls') == 'yes' and 'surrealdbs' or scheme
-    -- The database comes second, so an empty namespace is written as the server's default.
+    -- Use the server's default namespace to keep the database in the second slot.
     local namespace = value('namespace') ~= '' and encode(value('namespace'))
       or (path ~= '' and 'main' or '')
     path = path ~= '' and ('%s/%s'):format(namespace, path) or namespace

@@ -1,8 +1,8 @@
 //! Holds state for one editor session.
 //!
-//! Connections and completed results are shared through `Arc` so asynchronous work can outlive
-//! the RPC handler that started it. Mutex-protected collections own session membership; cloned
-//! handles remain valid after eviction or disconnect, but are no longer discoverable by id.
+//! Async work can keep `Arc` handles after its RPC handler returns. Mutexes
+//! protect the lookup tables. Eviction or disconnect removes the id from the
+//! lookup table; existing handles stay valid.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -72,10 +72,9 @@ impl Default for Options {
 }
 
 impl Options {
-    /// Apply the subset of settings the plugin sent, leaving the rest alone.
+    /// Applies the subset of settings the plugin sent, leaving others intact.
     pub fn update(&mut self, other: OptionsPatch) {
         if let Some(value) = other.max_rows {
-            // Zero is no cap.
             self.max_rows = if value == 0 { usize::MAX } else { value };
         }
         if let Some(value) = other.history_size {
@@ -103,11 +102,11 @@ pub struct Connection {
     pub backend: Backend,
     /// Runs only statements that read, and takes no edits.
     pub read_only: bool,
-    /// The SSH tunnel the connection goes through, held so it closes with the connection.
+    /// Keep the SSH tunnel alive for the lifetime of the connection.
     pub _tunnel: Option<crate::server::tunnel::Tunnel>,
 }
 
-/// A finished result, kept so its rows can be read and reopened.
+/// A completed result retained for paging and reopening.
 ///
 /// The result data is immutable after insertion. Filtering/sorting replaces the
 /// row-index or aggregate-frame view under a short lock instead of mutating
@@ -206,9 +205,9 @@ pub struct QueryParameters {
 /// The state one editor session owns.
 ///
 /// Connection ids come from Lua; call ids are allocated here. Running work is
-/// tracked separately from retained history so cancellation does not depend on
-/// the result cache. Do not hold collection locks across database I/O or awaits;
-/// clone the shared connection/result handle and release the lock first.
+/// tracked separately from history so cancellation works independently of
+/// the result cache. Clone the shared handle and release the collection lock
+/// before database I/O or an await.
 #[derive(Default)]
 pub struct Session {
     connections: Mutex<HashMap<ConnId, Arc<Connection>>>,
@@ -222,9 +221,9 @@ pub struct Session {
 
 #[derive(Default)]
 struct History {
-    /// Shared, so a result can be saved to disk without holding the lock for as long as that takes.
+    /// Clone a handle before releasing the history lock to write an archive.
     calls: HashMap<CallId, Arc<Call>>,
-    /// The calls of each run, oldest run first, which is the order they are evicted in.
+    /// Call ids grouped by run, in oldest-first eviction order.
     order: VecDeque<Vec<CallId>>,
 }
 
@@ -236,7 +235,7 @@ pub struct RunningCall {
 }
 
 impl RunningCall {
-    /// The token a cancel trips.
+    /// Returns the cancellation token tripped by [`Session::cancel`].
     pub fn token(&self) -> CancellationToken {
         self.token.clone()
     }
@@ -251,19 +250,18 @@ impl Drop for RunningCall {
 }
 
 impl Session {
-    /// The current options.
     pub fn options(&self) -> Options {
         self.options.lock().expect("options poisoned").clone()
     }
 
-    /// Apply a settings patch from the plugin.
+    /// Applies a settings patch from the plugin and returns the updated options.
     pub fn configure(&self, patch: OptionsPatch) -> Options {
         let mut options = self.options.lock().expect("options poisoned");
         options.update(patch);
         options.clone()
     }
 
-    /// Register an open connection, replacing any connection with the same id.
+    /// Registers an open connection, replacing any entry with the same id.
     pub fn insert_connection(&self, connection: Connection) {
         self.connections
             .lock()
@@ -271,7 +269,6 @@ impl Session {
             .insert(connection.id, Arc::new(connection));
     }
 
-    /// Look up a connection.
     pub fn connection(&self, id: ConnId) -> Option<Arc<Connection>> {
         self.connections
             .lock()
@@ -280,7 +277,7 @@ impl Session {
             .cloned()
     }
 
-    /// Forget a connection, returning it so the caller can close its pool.
+    /// Removes a connection, returning it so the caller can close its pool.
     pub fn remove_connection(&self, id: ConnId) -> Option<Arc<Connection>> {
         self.connections
             .lock()
@@ -288,7 +285,7 @@ impl Session {
             .remove(&id)
     }
 
-    /// Every open connection, by ascending id, as the editor sees them.
+    /// Describes all open connections ordered by ascending id.
     pub fn describe_connections(&self) -> Vec<Value> {
         let mut connections: Vec<Arc<Connection>> = self
             .connections
@@ -312,12 +309,11 @@ impl Session {
             .collect()
     }
 
-    /// Reserve the next call id.
     pub fn next_call_id(&self) -> CallId {
         CallId(self.next_call_id.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
-    /// Register a call that is about to run, until the returned guard drops.
+    /// Registers a call as running until the returned guard drops.
     pub fn begin_call(&self, id: CallId) -> RunningCall {
         let token = CancellationToken::new();
         self.running
@@ -331,7 +327,7 @@ impl Session {
         }
     }
 
-    /// Cancel a running call. Returns whether there was one to cancel.
+    /// Cancels a running call and returns whether one was active.
     pub fn cancel(&self, id: CallId) -> bool {
         match self.running.lock().expect("running poisoned").remove(&id) {
             Some(token) => {
@@ -374,7 +370,7 @@ impl Session {
         calls
     }
 
-    /// Keep the rows applied inserts returned, for the connection's next run of its query.
+    /// Stashes rows returned by applied inserts for the next query on `conn_id`.
     pub fn stash_inserted(&self, conn_id: ConnId, rows: Vec<ResultSet>) {
         self.inserted
             .lock()
@@ -382,7 +378,6 @@ impl Session {
             .insert(conn_id, rows);
     }
 
-    /// Take the rows kept for a connection.
     pub fn take_inserted(&self, conn_id: ConnId) -> Vec<ResultSet> {
         self.inserted
             .lock()
@@ -391,12 +386,11 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Read a stored result.
     pub fn with_call<T>(&self, id: CallId, read: impl FnOnce(&Call) -> T) -> Option<T> {
         self.call(id).map(|call| read(&call))
     }
 
-    /// Retain a handle without holding the history lock while reading or building a view.
+    /// Clones an `Arc<Call>` so callers can read or filter without holding the history lock.
     pub fn call(&self, id: CallId) -> Option<Arc<Call>> {
         self.calls
             .lock()
@@ -463,7 +457,7 @@ mod tests {
             ..OptionsPatch::default()
         });
 
-        // Clamped rather than rejected, which is why `configure` echoes what it applied.
+        // `configure` returns the clamped values.
         assert_eq!(options.history_size, 1);
     }
 

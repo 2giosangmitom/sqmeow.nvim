@@ -55,7 +55,7 @@ impl Deadline {
         Self { timer, passed }
     }
 
-    /// Whether the deadline, rather than a cancel, tripped the token.
+    /// Whether the deadline triggered cancellation.
     pub(super) fn passed(&self) -> bool {
         self.passed.load(Ordering::Relaxed)
     }
@@ -71,9 +71,9 @@ impl Drop for Deadline {
 
 /// Build the equality predicates that match a retained row's key columns.
 ///
-/// Columns are zero-based result indices paired with their names in the table, so an
-/// aliased result column still queries the real column. The cell itself is the source
-/// of the literal, preserving its type, exact digits, and any control characters.
+/// Pair each zero-based result column with its original table column, even
+/// when the result uses an alias. Build literals from retained cells to
+/// preserve their types, exact digits, and control characters.
 fn conditions_for(
     result: &ResultSet,
     row: usize,
@@ -527,7 +527,7 @@ impl Core {
         if appended > 0 {
             payload.push(("appended", Value::from(appended as u64)));
         }
-        // After the statements, so a `use` among them is what the winbar shows.
+        // Read the current database after execution in case a statement changed it.
         if let Some(database) = connection.backend.database() {
             payload.push(("current_database", Value::from(database)));
         }
@@ -729,9 +729,8 @@ impl Core {
 
     /// The `WHERE` predicates matching one retained row's key columns.
     ///
-    /// The engine reads the retained cell and speaks the connection's dialect, so callers
-    /// never rebuild literals from displayed text. A key column that is `NULL` cannot
-    /// identify an endpoint and is reported instead of matching every other row.
+    /// Format literals from retained cells using the connection's dialect.
+    /// Reject `NULL` keys because they cannot identify a related row.
     pub(super) fn key_conditions(&self, args: &Args) -> Result<Value, String> {
         let call_id = args.call_id()?;
         let row = args.opt_usize("row").unwrap_or(0);
@@ -752,7 +751,7 @@ impl Core {
         Ok(strings(conditions))
     }
 
-    /// Hand the editor a slice of a result's rows.
+    /// Returns a page slice of retained or derived rows for `call_id`.
     pub(super) fn rows(&self, args: &Args) -> Result<Value, String> {
         let call_id = args.call_id()?;
         let offset = args.opt_usize("offset").unwrap_or(0);
@@ -763,7 +762,6 @@ impl Core {
             let result = derived.as_deref().unwrap_or(&call.result);
             let total = view.as_ref().map_or(result.row_count(), |view| view.len());
             let end = offset.saturating_add(limit).min(total);
-            // An out-of-range offset yields no rows rather than an error.
             let chosen: Vec<usize> = match (&view, offset < end) {
                 (_, false) => Vec::new(),
                 (Some(view), true) => view[offset..end].to_vec(),
@@ -773,13 +771,11 @@ impl Core {
             let rows = page_values(result, &chosen);
 
             map(vec![
-                // Which row of the result each one is.
                 (
                     "indices",
                     Value::Array(chosen.iter().map(|row| Value::from(*row as u64)).collect()),
                 ),
                 ("rows", Value::Array(rows)),
-                // How many rows the view holds.
                 ("total", Value::from(total as u64)),
             ])
         });
@@ -808,7 +804,7 @@ impl Core {
         let group_by = args.opt_string("group_by").unwrap_or_default();
         let aggregates = args.opt_string("aggregates").unwrap_or_default();
         let having = args.opt_string("having").unwrap_or_default();
-        // Compiled first, so a mistake in the filter is answered before any work starts.
+        // Validate the filter before starting work.
         let call = self
             .session
             .call(call_id)
@@ -827,7 +823,6 @@ impl Core {
         let generation = call.begin_view();
 
         let work = async move {
-            // Clone the result handle under the history lock, then release it before Polars work.
             let retained = Arc::clone(&call);
             let built = tokio::task::spawn_blocking(move || {
                 let call = retained;

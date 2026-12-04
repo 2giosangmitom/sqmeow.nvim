@@ -1,7 +1,6 @@
--- Advanced smoke checks: run after 02_create (03_read first is fine).
--- Tolerant of 04_update/05_delete results. Read-only against fixtures except
--- self-cleaning dbo.sqmeow_tmp_adv objects. Batches are separated by GO;
--- run one batch at a time with <CR>. Variables live only within their batch.
+-- Run after 02_create. You can also run 03_read, 04_update, or 05_delete first.
+-- Writes use dbo.sqmeow_tmp_adv scratch objects, which the script removes.
+-- GO separates batches. Run one batch at a time with <CR>; each batch has its own variables.
 
 -- Aggregation: GROUP BY + HAVING.
 SELECT status, COUNT(*) AS orders, SUM(total_cents) AS revenue_cents,
@@ -86,7 +85,7 @@ SELECT * FROM (SELECT status, COUNT(*) AS n FROM dbo.sqmeow_orders GROUP BY stat
 WHERE n >= 4 ORDER BY n DESC;
 GO
 
--- CTE + recursive CTE (counter doubles as a loop equivalent).
+-- CTEs, including a recursive counter.
 WITH city_revenue AS (
   SELECT c.city, SUM(o.total_cents) AS revenue_cents
   FROM dbo.sqmeow_customers c JOIN dbo.sqmeow_orders o ON o.customer_id = c.id
@@ -126,7 +125,7 @@ SELECT customer_id, ordered_on, total_cents,
 FROM dbo.sqmeow_orders ORDER BY customer_id, ordered_on;
 GO
 
--- Join flavors: inner/left/right/full/cross/self + anti-join.
+-- Inner, outer, cross, self, and anti-joins.
 SELECT TOP 5 c.name, o.status FROM dbo.sqmeow_customers c
 JOIN dbo.sqmeow_orders o ON o.customer_id = c.id ORDER BY c.id;
 GO

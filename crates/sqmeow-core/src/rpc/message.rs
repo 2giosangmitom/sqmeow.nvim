@@ -1,3 +1,5 @@
+//! MessagePack-RPC frame encoding and decoding.
+
 use rmpv::Value;
 
 use crate::rpc::error::{Error, Result};

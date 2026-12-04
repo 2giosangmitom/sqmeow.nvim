@@ -7,8 +7,8 @@ on:
         description: Release tag to build and publish.
         required: true
         type: string
-  # Release PRs (`chore(release): v<version>`, see `pull-request-title-pattern`) build every
-  # target without publishing, so a broken build shows up before the merge.
+  # Build every target on release PRs (`chore(release): v<version>`) to catch failures
+  # before merge. See `pull-request-title-pattern`.
   pull_request:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
@@ -47,16 +47,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The PR head rather than GitHub's merge commit: that is what the merge releases.
+          # Build the PR head, which is the commit that release-please publishes.
           ref: ${{ github.event.pull_request.head.sha || env.TAG }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      # Cache compiled dependencies, mostly the bundled DuckDB C++ build; rust-cache leaves out the
-      # workspace's own artifacts. Save only from master runs (the release build called by Release
-      # Please): other refs cannot restore a PR's or a tag's cache, and release PRs restore these.
+      # Cache compiled dependencies, mainly bundled DuckDB. rust-cache skips workspace artifacts.
+      # Save only on master so release PRs can restore the cache. Other refs cannot restore
+      # caches saved on a PR or tag.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}

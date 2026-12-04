@@ -1,5 +1,5 @@
 -- Run after 04_update and before 06_cleanup.
--- Oracle itself treats empty strings as NULL.
+-- Oracle treats empty strings as NULL.
 -- @param customer_id int = 2
 -- @param min_total int = 1000
 -- @param status text = shipped

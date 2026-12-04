@@ -35,7 +35,7 @@ impl Core {
         let pattern = args
             .opt_string("pattern")
             .filter(|pattern| !pattern.is_empty());
-        // Echoed back so a caller can tell its reply from another caller's for the same path.
+        // Echo the request id to distinguish callers asking for the same path.
         let request_id = args.opt_integer("request_id");
         let connection = self.connection(conn_id)?;
 
@@ -49,7 +49,7 @@ impl Core {
         // Empty for a table the result names without one.
         let schema = args.opt_string("schema").unwrap_or_default();
         let relation = args.string("relation")?;
-        // Echoed back so a caller can tell its reply from another caller's for the same table.
+        // Echo the request id to distinguish callers asking for the same table.
         let request_id = args.opt_integer("request_id");
         let connection = self.connection(conn_id)?;
 
@@ -99,7 +99,7 @@ impl Core {
             [group] if group == ROLES => connection.backend.roles().await.map(role_nodes),
             [schema] => group_nodes(&connection, schema, pattern).await,
             [schema, group] => members(&connection, schema, group, pattern).await,
-            // The group a relation sits under says nothing about its columns, so it is skipped.
+            // Skip the drawer's grouping level when looking up relation columns.
             [schema, _group, relation] => connection
                 .backend
                 .columns(schema, relation)
@@ -225,7 +225,7 @@ async fn group_nodes(
 
     // Redis holds keys and nothing else, and what a key holds decides how it is read back.
     if dialect == Dialect::Redis {
-        // The drawer lists no more keys than the cap, so a count at it may be short.
+        // A count at the drawer's cap may omit additional keys.
         let capped = relations.len() >= sqmeow_adapters::REDIS_MAX_KEYS;
         return Ok(KeyType::ALL
             .into_iter()
@@ -300,7 +300,7 @@ async fn group_nodes(
     Ok(groups)
 }
 
-/// Whether a relation belongs under Tables rather than under Views.
+/// Whether to list the relation under Tables.
 fn is_table(kind: RelationKind) -> bool {
     !matches!(
         kind,

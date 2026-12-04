@@ -31,7 +31,7 @@ end
 local function cancelled_write(submit)
   db.run('SET threads=1')
   db.run('CREATE TABLE cancelled_writes(id INTEGER)')
-  -- Held before the connection is busy: an apply is cancelled through a held result's id.
+  -- Retain a result before blocking the connection. Apply cancellation uses that result's id.
   local held = db.run('SELECT 1')
   local active = occupy()
   local queued = submit(held)
@@ -169,7 +169,7 @@ T['a read-only file is refused writes by duckdb'] = function()
   local writer = db.open(url)
   db.run('create table t (id integer)')
   db.disconnect(writer.id)
-  -- The engine closes the file after answering, so the read-only open may need a moment.
+  -- Retry the read-only open while the engine finishes closing the file.
   local reader
   for _ = 1, 50 do
     reader = db.connect(url, { read_only = true })

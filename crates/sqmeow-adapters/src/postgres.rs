@@ -44,7 +44,7 @@ pub struct PostgresAdapter {
     keys: Mutex<HashMap<(Oid, i16), KeyKind>>,
     /// What a table is called, its columns by attribute number, and its primary key, by OID.
     relations: Mutex<HashMap<Oid, Relation>>,
-    /// Whether the URL named no database, so the drawer lists the server's databases instead.
+    /// Whether the URL omitted the database and the drawer should list the server's databases.
     cluster: bool,
     /// Connection/TLS options for native cancellation and Cockroach's auxiliary session.
     options: Options,
@@ -59,7 +59,7 @@ pub struct PostgresAdapter {
 }
 
 impl PostgresAdapter {
-    /// Open a connection, to `database` when given and otherwise to the one the URL names.
+    /// Open `database` if given, or use the database in the URL.
     pub async fn connect(url: &str, database: Option<&str>, read_only: bool) -> Result<Self> {
         let (options, cluster) = Options::parse(url, database)?;
         let read_only_session = Arc::new(AtomicBool::new(false));
@@ -141,7 +141,7 @@ impl PostgresAdapter {
         }
     }
 
-    /// Forget every table read so far, so each is read again the next time a result comes from it.
+    /// Clear cached table metadata. Reload it when the next result needs it.
     fn forget_tables(&self) {
         if let Ok(mut keys) = self.keys.lock() {
             keys.clear();

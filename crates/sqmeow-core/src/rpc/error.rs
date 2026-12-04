@@ -1,7 +1,8 @@
-/// Represents an error produced by the transport or the codec.
+//! Error types for the MessagePack-RPC transport and framing layer.
+
+/// Error produced by the transport or codec.
 ///
-/// I/O and codec failures are logged where they happen instead of travelling
-/// as errors.
+/// The transport logs I/O and decode failures where they occur.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// A message did not have the shape msgpack-rpc requires.

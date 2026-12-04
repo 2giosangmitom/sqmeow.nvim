@@ -67,7 +67,7 @@ M.subcommands = {
         return prompt(spec)
       end
 
-      -- Only the saved ones: an open connection that was never saved has no entry to change.
+      -- Offer only connections with a saved entry to edit.
       local saved = require('sqmeow.sources').load()
       if #saved == 0 then
         return notify('there are no saved connections', vim.log.levels.WARN)
@@ -113,7 +113,7 @@ M.subcommands = {
       end
       local spec = require('sqmeow.sources').find(name)
       if require('sqmeow.api.connection').remove(name) then
-        -- A connection from any other source is only closed, since its entry cannot be removed.
+        -- Close connections from other sources without removing their entries.
         if spec and spec.source ~= 'file' then
           notify(('disconnected from %s'):format(name))
         else

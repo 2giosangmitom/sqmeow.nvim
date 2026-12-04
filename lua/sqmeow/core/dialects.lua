@@ -80,7 +80,7 @@ M.list = {
   },
   {
     id = 'redis',
-    -- Valkey and Dragonfly speak the same protocol over the same URLs, so they are one choice.
+    -- Valkey and Dragonfly share Redis's protocol and URL schemes.
     label = 'Redis, Valkey or Dragonfly',
     scheme = 'redis',
     port = 6379,
@@ -112,7 +112,7 @@ M.list = {
   },
   {
     id = 'scylla',
-    -- Cassandra speaks the same CQL, so they are one choice.
+    -- ScyllaDB and Cassandra share the CQL option.
     label = 'ScyllaDB or Cassandra',
     scheme = 'scylla',
     port = 9042,
@@ -161,7 +161,7 @@ M.list = {
     id = 'sqlite',
     label = 'SQLite',
     scheme = 'sqlite',
-    -- A file, so none of the network questions apply and asking them would be noise.
+    -- File-backed databases do not need network settings.
     fields = { { key = 'path', label = 'File', hint = 'app.db' } },
   },
   {

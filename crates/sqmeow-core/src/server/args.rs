@@ -64,7 +64,7 @@ impl Args {
         self.get(key)?.as_i64()
     }
 
-    /// An optional count, clamped at zero so a negative never wraps.
+    /// An optional count. Clamp negative values to zero before converting.
     pub fn opt_usize(&self, key: &str) -> Option<usize> {
         Some(usize::try_from(self.opt_integer(key)?).unwrap_or(0))
     }

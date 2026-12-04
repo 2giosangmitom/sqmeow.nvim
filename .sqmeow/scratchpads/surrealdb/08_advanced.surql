@@ -1,9 +1,8 @@
--- Advanced smoke checks: run after 02_create (03_read first is fine).
--- Tolerant of 04_update/05_delete results. Read-only against fixtures except
--- the self-cleaning sqmeow_tmp_adv record and sqmeow:: function below.
--- Run statement-by-statement with <CR>.
+-- Run after 02_create. You can also run 03_read, 04_update, or 05_delete first.
+-- Press <CR> to run one statement at a time. The examples leave the fixtures
+-- intact and remove the sqmeow_tmp_adv record and sqmeow:: function.
 
--- Filter + sort + paging + projection equivalents.
+-- Filter, sort, page, and select fields.
 SELECT * FROM sqmeow_orders WHERE total_cents >= 2000 ORDER BY total_cents DESC LIMIT 5 START 2;
 SELECT name, city FROM sqmeow_customers WHERE city IN ["Berlin", "Tokyo"] ORDER BY name;
 SELECT * FROM sqmeow_customers WHERE email CONTAINS "@example.test" AND note IS NOT NONE ORDER BY id;

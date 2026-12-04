@@ -1,8 +1,6 @@
--- Advanced CQL checks: run after 02_create. Tolerant of 04_update/05_delete.
--- CQL has no joins, subqueries, window functions, GROUP BY analytics, stored
--- procedures, functions (usually disabled server-side), variables or loops.
--- These checks cover lookups, scans, aggregates, indexes, writes and batches.
--- Run statement-by-statement with <CR>.
+-- Run after 02_create. You can also run 04_update or 05_delete first.
+-- Press <CR> to run one statement at a time. These examples cover key lookups,
+-- scans, aggregates, indexes, and writes in a batch.
 
 -- Point lookups and IN (the primary CQL access path).
 SELECT * FROM sqmeow_quicktest.sqmeow_customers WHERE id = 1;

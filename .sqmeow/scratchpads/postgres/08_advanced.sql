@@ -1,6 +1,6 @@
--- Advanced smoke checks: run after 02_create (03_read first is fine).
--- Tolerant of 04_update/05_delete results. Read-only against fixtures except
--- self-cleaning sqmeow_tmp_adv_* objects. Run statement-by-statement with <CR>.
+-- Run after 02_create. You can also run 03_read, 04_update, or 05_delete first.
+-- Press <CR> to run one statement at a time. Writes use scratch objects
+-- named sqmeow_tmp_adv_*, which the script removes.
 
 -- Aggregation: GROUP BY + HAVING + FILTER.
 SELECT status, COUNT(*) AS orders, SUM(total_cents) AS revenue_cents,
@@ -68,7 +68,7 @@ SELECT * FROM (SELECT status, COUNT(*) AS n FROM sqmeow_orders GROUP BY status) 
 WHERE n >= 4 ORDER BY n DESC;
 SELECT id, total_cents FROM sqmeow_orders WHERE total_cents = ANY (SELECT total_cents FROM sqmeow_payments WHERE method = 'cash');
 
--- CTE + recursive CTE (counter doubles as a loop equivalent).
+-- CTEs, including a recursive counter.
 WITH city_revenue AS (
   SELECT c.city, SUM(o.total_cents) AS revenue_cents
   FROM sqmeow_customers c JOIN sqmeow_orders o ON o.customer_id = c.id
@@ -104,7 +104,7 @@ FROM sqmeow_orders
 WINDOW w AS (PARTITION BY customer_id ORDER BY ordered_on ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
 ORDER BY customer_id, ordered_on;
 
--- Join flavors: inner/left/right/full/cross/self + anti-join.
+-- Inner, outer, cross, self, and anti-joins.
 SELECT c.name, o.status FROM sqmeow_customers c
 JOIN sqmeow_orders o ON o.customer_id = c.id ORDER BY c.id LIMIT 5;
 SELECT c.name, o.id AS order_id FROM sqmeow_customers c

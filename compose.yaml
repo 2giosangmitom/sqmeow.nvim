@@ -1,5 +1,4 @@
-# Databases for the integration tests. Ports are deliberately non-standard so this never collides
-# with a server the developer already runs.
+# Integration test databases use nonstandard host ports to avoid local server defaults.
 services:
   mssql:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -33,7 +32,7 @@ services:
       timeout: 3s
       retries: 30
 
-  # CockroachDB speaks the PostgreSQL protocol, so the PostgreSQL adapter serves it.
+  # Test the PostgreSQL adapter against CockroachDB.
   cockroach:
     image: cockroachdb/cockroach:v26.2.6
     command: start-single-node --insecure
@@ -45,8 +44,8 @@ services:
       timeout: 3s
       retries: 60
 
-  # The tests connect as root: MySQL 8 keeps binary logging on, so creating a stored function
-  # needs SUPER, which an ordinary account does not have.
+  # Connect as root for the SUPER privilege needed to create stored functions
+  # with MySQL 8's binary logging enabled.
   mysql:
     image: mysql:8
     environment:
@@ -60,7 +59,7 @@ services:
       timeout: 3s
       retries: 30
 
-  # The MySQL adapter also serves MariaDB; keep a separate endpoint for compatibility checks.
+  # Test MariaDB compatibility separately through the MySQL adapter.
   mariadb:
     image: mariadb:11.8
     profiles: ["mariadb"]
@@ -100,8 +99,8 @@ services:
       timeout: 3s
       retries: 30
 
-  # Dragonfly speaks the Redis protocol, and the Redis cases run against it as well. It locks its
-  # memory on start, which Docker's default limit refuses. The image brings its own healthcheck.
+  # Run the Redis cases against Dragonfly. It locks memory at startup, which
+  # Docker's default limit blocks. The image provides its own health check.
   dragonfly:
     image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.40.2
     ulimits:
@@ -123,7 +122,7 @@ services:
       timeout: 3s
       retries: 30
 
-  # ScyllaDB and Cassandra both speak CQL, and the CQL cases run against each. Both take a minute to start.
+  # Run the CQL cases against ScyllaDB and Cassandra. Allow about a minute for startup.
   scylla:
     image: scylladb/scylla:2025.3
     # Advertise the host's address, or the driver dials the container's IP on the published port.

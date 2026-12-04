@@ -1,5 +1,4 @@
--- Standalone API group; require it directly.
--- No re-export through sqmeow.api.
+-- Require this module directly.
 
 local M = {}
 
@@ -91,11 +90,10 @@ local function is_filtered(spec, call)
     or false
 end
 
---- Current connection, buffer role, and query telemetry for `bufnr`.
---- Returns nil outside database buffers. `state` and the row counts describe
---- the call whose connection matches the buffer, except in the result grid.
---- `staged_changes` counts staged edits across all open results. A column is
---- present only in the result grid.
+--- Return the connection, buffer role, and query details for `bufnr`, or nil
+--- outside database buffers. The result grid reports the displayed query and
+--- its current column. Elsewhere, query details come from the matching
+--- connection. `staged_changes` counts edits across all open results.
 ---@param bufnr integer|nil Buffer handle; defaults to the current buffer.
 ---@return sqmeow.Status|nil status
 ---@usage >lua
@@ -192,8 +190,8 @@ function M.status(bufnr)
   return info
 end
 
---- Formatted active column and SQL type when the current buffer is the result
---- grid (e.g. `󰠵 user_id (int4)`), or `''` elsewhere.
+--- Format the current grid column and its SQL type (e.g. `󰠵 user_id (int4)`).
+--- Return `''` outside the result grid.
 ---@return string
 function M.column()
   local buf = vim.api.nvim_get_current_buf()
@@ -217,13 +215,14 @@ function M.toggle_float()
   require('sqmeow.ui.result').toggle_float()
 end
 
---- Review the statements for staged edits. Apply them with `<C-s>` in the review.
+--- Review the SQL for staged edits. Press `<C-s>` in the review buffer to apply it.
 function M.review()
   require('sqmeow.ui.edit').review()
 end
 
---- Filter kept rows with Polars SQL WHERE + ORDER BY. Same syntax everywhere,
---- incl. disconnected and restored history. No rerun. Empty clears; kept rows only.
+--- Filter and sort retained rows with Polars SQL WHERE and ORDER BY. This works
+--- on disconnected and restored results without rerunning the query. Pass
+--- empty strings to clear these clauses.
 ---@param view { where: string|nil, order_by: string|nil }
 ---@return boolean started
 ---@usage >lua
@@ -233,8 +232,9 @@ function M.filter(view)
   return require('sqmeow.ui.result').filter(view.where or '', view.order_by or '')
 end
 
---- Group the snapshot locally with Polars aggregates. Output is read-only,
---- exportable. Empty group_by/aggregates/having clears, source stays.
+--- Aggregate retained rows locally with Polars SQL. You can export the
+--- read-only result. Clear `group_by`, `aggregates`, and `having` to return
+--- to the source rows.
 ---@param view { group_by: string|nil, aggregates: string|nil, having: string|nil, where: string|nil, order_by: string|nil }
 ---@return boolean started
 ---@usage >lua
@@ -247,8 +247,8 @@ function M.aggregate(view)
   return require('sqmeow.ui.result').aggregate(view)
 end
 
---- Filter/sort current rows in engine memory, no requery.
---- Columns are zero-based; filter without column searches all.
+--- Filter and sort retained rows in memory. Column indices start at zero.
+--- Omit the filter's column to search all columns.
 ---@param view { filters: { column: integer|nil, op: string, value: string|nil }[]|nil, sort: { column: integer, descending: boolean|nil }[]|nil }
 --- `op`: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`, `starts_with`, `is_null`, `not_null`.
 ---@usage >lua
@@ -260,20 +260,16 @@ function M.view(view)
   spec.filters = view.filters or spec.filters
   spec.sort = view.sort or spec.sort
   if view.sort then
-    -- An explicit structured sort replaces the bar's ordering, not its predicate.
+    -- Clear the filter bar's ORDER BY when a structured sort takes over.
     spec.order_by = ''
   end
   result.send_view()
 end
 
---- Browse a table's foreign keys. `gR` on a drawer table or result column.
---- Popup shows Belongs to / Referenced by, columns in order, incl. composite
---- and self-references. <CR> follows, `K` shows structure, `?` maps.
---- Remap under `keymaps.relationships`.
+--- Browse a table's incoming and outgoing foreign keys (`gR`).
 ---
---- Empty sections show `None`; unsupported adapters and metadata failures
---- error. Needs an open connection. Close/disconnect/restart voids pending
---- replies. Never fetches rows or infers cardinality.
+--- Requires an open connection on a supported dialect. The view reads only
+--- foreign-key metadata and shows `None` for empty sections.
 ---@tag sqmeow-relationships
 ---@toc_entry Relationships
 ---@param conn_id integer
@@ -293,15 +289,15 @@ end
 ---@field indexes table[]|nil `name`, `columns`, `unique`, `primary`, `partial`,
 --- `collations` (per key column, empty when unknown).
 ---@field foreign_keys table[]|nil `name`, `columns`, `referenced`, `target`
---- (display name), and the referenced table as `target_schema` and
---- `target_relation`. Hand-built input may give only `target`: `relation` or
---- `schema.relation`.
+--- (display name), plus the referenced table's `target_schema` and
+--- `target_relation`. For manually built input, `target` alone can name the
+--- table as `relation` or `schema.relation`.
 
 ---@class sqmeow.Schema
 ---@field conn_id integer
 ---@field connection string
 ---@field dialect string
----@field schema string Schema of the first table: the one read, or `relation`'s.
+---@field schema string Schema of the first table or the requested `relation`.
 ---@field relation string|nil Focal table of a neighborhood.
 ---@field hops integer|nil Neighborhood depth.
 ---@field tables sqmeow.SchemaTable[]
@@ -314,63 +310,42 @@ end
 ---@field hops integer|nil Neighborhood depth when `relation` is set (default 1;
 --- 0 reads only `relation`).
 
---- Read table structures (columns, indexes, foreign keys) from an open
---- connection. Without `relation`, reads every table of `schema`; with it,
---- that table and every table within `hops` foreign keys in either direction.
---- `relation` must be a table of the schema; it matches case-insensitively
---- when only one table does. Only collects metadata; render it with
---- |sqmeow.api.export.mermaid()|. Not supported for Redis and MongoDB, nor on a
---- server connection: read from one of its databases.
+--- Read table structures (columns, indexes, foreign keys) for a schema or
+--- table neighborhood (`hops` foreign keys away).
+---
+--- Render the result with |sqmeow.api.export.mermaid()|. Not supported on
+--- Redis, MongoDB, or unattached server connections.
 ---@tag sqmeow-schema
 ---@toc_entry Schema structure
 ---@param opts sqmeow.SchemaOpts|nil
----@param callback fun(schema: sqmeow.Schema|nil, err: string|nil) Called once
---- the structures arrive, or with the first error.
----@return boolean started False when nothing was requested; `callback` is not called.
----@return string|nil err Why it did not start.
+---@param callback fun(schema: sqmeow.Schema|nil, err: string|nil)
+---@return boolean started False when nothing was requested.
+---@return string|nil err Reason the request could not start.
 ---@usage >lua
----   local view = require('sqmeow.api.view')
----   local started, err = view.schema({ relation = 'orders', hops = 2 }, function(schema, e)
+---   require('sqmeow.api.view').schema({ relation = 'orders', hops = 2 }, function(schema, err)
 ---     if not schema then
----       return vim.notify(e, vim.log.levels.ERROR)
+---       return vim.notify(err, vim.log.levels.ERROR)
 ---     end
 ---     require('sqmeow.api.export').mermaid(schema, { path = 'orders.mmd' })
 ---   end)
----   if not started then
----     vim.notify(err, vim.log.levels.ERROR)
----   end
 --- <
 function M.schema(opts, callback)
   return require('sqmeow.core.schema').collect(opts, callback)
 end
 
---- Draw an entity-relationship diagram in a new tab: every table of `schema`, or,
---- with `relation`, that table and the tables within `hops` foreign keys of it.
+--- Open an interactive entity-relationship diagram (`gE` in the drawer).
 ---
---- Tables are boxes in columns, each next to the tables it shares a key with,
---- on either side, packed to fill the screen. Each foreign key is drawn from the
---- referenced column to the referencing one in crow's foot notation, read
---- outward from the table: `┼┼` exactly one, `┼○` zero or one, `<○` zero or
---- more. Keys to the same column share one line until they split. Read only;
---- nothing queries rows. `gE` in the drawer opens it on the node under the
---- cursor. In the diagram, `gd`/`gr` follow keys, `<CR>` redraws around a
---- table and `<BS>` goes back, `+`/`-` change the hops, `za` shows a table's
---- folded columns, and `x` copies it as Mermaid. See |sqmeow-keymaps|.
+--- Crow's foot notation read outward: `┼┼` one, `┼○` zero or one, `<○` zero
+--- or more. In the diagram: `gd`/`gr` follow keys, `<CR>` refocuses, `<BS>`
+--- goes back, `+`/`-` adjust hops, `za` toggles columns, `C` toggles keys only,
+--- `O` toggles schema overview, and `x` copies Mermaid.
 ---
---- `O` shows an overview: every table of the schema as a one-line name, with
---- its foreign keys, to see the whole schema at once. `<CR>` on a table opens
---- its neighbourhood with columns, and `<BS>` returns to the overview. Large
---- schemas start in the overview (`ui.erd.overview_from`), and from
---- `ui.erd.compact_from` tables with key columns only (`C` toggles).
----
---- Options live under `ui.erd` in |sqmeow-config|; colours are the
---- `SqmeowErd*` highlight groups.
+--- Options live under `ui.erd` in |sqmeow-config|; highlights use `SqmeowErd*`.
 ---@tag sqmeow-diagram
 ---@toc_entry Entity-relationship diagram
----@param opts sqmeow.SchemaOpts|nil As |sqmeow-schema| takes; `hops`
---- defaults to `ui.erd.hops`.
+---@param opts sqmeow.SchemaOpts|nil `hops` defaults to `ui.erd.hops`.
 ---@return boolean started False when nothing was requested.
----@return string|nil err Why it did not start.
+---@return string|nil err Reason the request could not start.
 ---@usage >lua
 ---   require('sqmeow.api.view').diagram({ relation = 'orders', hops = 2 })
 --- <
@@ -378,10 +353,7 @@ function M.diagram(opts)
   return require('sqmeow.ui.erd').open(opts)
 end
 
---- Open the result window.
---- On Neovim 0.11+, drawer and result windows use 'winfixbuf': `:edit` and jumps
---- that would replace their buffer fail with E1513. Switch to an editing window
---- first. Neovim 0.10 keeps the previous, unlocked behavior.
+--- Open the result window (uses `'winfixbuf'` on Neovim 0.11+).
 function M.open()
   require('sqmeow.ui.result').open()
 end
@@ -391,7 +363,7 @@ function M.close()
   require('sqmeow.ui.result').close()
 end
 
---- Put a past result back in the result window.
+--- Reopen a result from query history.
 ---@param call_id integer From the query log.
 function M.reopen(call_id)
   if require('sqmeow.ui.edit').settle(function()
@@ -482,20 +454,6 @@ function M.scratchpad(name, default, store)
 end
 
 --- Show the schema drawer.
---- On a supported table, `e` opens an unexecuted in-memory scratch buffer bound
---- to that connection. Column names and current types prefill separate ALTER
---- statements; missing structure is fetched first. Edit the placeholders before
---- running them. SQLite uses rename placeholders because it cannot alter types.
---- MySQL/MariaDB MODIFY and SurrealDB OVERWRITE replace definitions: review
---- attributes not represented by the column metadata before execution.
---- On functions and procedures, `e` fetches the complete stored definition into
---- a bound scratch buffer without executing it. Overloads are shown together.
---- Source retrieval supports PostgreSQL, MySQL/MariaDB, SQL Server, Oracle,
---- ClickHouse SQL functions and SurrealDB functions. Missing, encrypted or
---- unsupported definitions report an error. Source keeps the database's DDL;
---- review CREATE/ALTER syntax and schema qualification before running edits.
---- `K` on a function or procedure shows its full definition (signature and body)
---- in a read-only popup instead, using the same supported source retrieval.
 ---@return integer win
 function M.open_drawer()
   require('sqmeow.rpc.events').ensure()

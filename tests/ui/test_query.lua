@@ -1,5 +1,5 @@
 local MiniTest = require('mini.test')
--- Lua API and RPC against a real engine; assert data rather than rendered text.
+-- Test the Lua API and RPC against the engine and assert on returned data.
 local eq = MiniTest.expect.equality
 local helpers = dofile('tests/ui/helpers.lua')
 local rpc = require('sqmeow.rpc.client')

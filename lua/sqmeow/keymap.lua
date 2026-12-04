@@ -1,8 +1,7 @@
---- Buffer-local mappings for the drawer, results, row details, relationship browsing, the
---- diagram, the filter bar, and the editor.
+--- Buffer-local mappings per window, plus `<Plug>` actions for custom maps.
 ---
---- Set by window and action. String sets one key, list sets aliases, `false`
---- disables: >lua
+--- Override mappings in `setup()` by window and action (`string`, `string[]`, or
+--- `false` to disable): >lua
 ---   require('sqmeow').setup({
 ---     keymaps = {
 ---       drawer = { close = { 'q', '<Esc>' } },
@@ -11,28 +10,33 @@
 ---     },
 ---   })
 --- <
---- Unset keeps defaults. `?` shows the window's resolved mappings;
---- `:checkhealth sqmeow` flags unknown action names. Below are defaults;
---- <leader> is your `mapleader`.
+--- Press `?` in a sqmeow window to see its mappings. `:checkhealth sqmeow`
+--- reports unknown action names. In row details (`K`), use `y` to yank,
+--- `/` to search, `gd`/`gr` to follow foreign keys, and `q`/`<Esc>` to close.
 ---
---- In results, `K` opens read-only row details with full values, preserved
---- newlines, and line wrapping. CRLF is normalized to LF; bare carriage returns
---- are preserved, and embedded NUL bytes are shown as `^@` (yanking copies that
---- notation). Continuation lines are indented under the value column. Use normal
---- navigation, `/` to search, `y` to yank, `gd`/`gr` to follow foreign-key
---- relationships, and `q` or `<Esc>` to close the popup.
+--- `<Plug>` mappings:
+---   `<Plug>(sqmeow-toggle)`              Toggle drawer and result windows
+---   `<Plug>(sqmeow-execute)`             Run current buffer
+---   `<Plug>(sqmeow-execute-selection)`   Run selection (normal/visual)
+---   `<Plug>(sqmeow-explain)`             Explain statement under cursor
+---   `<Plug>(sqmeow-explain-selection)`   Explain selection
+---   `<Plug>(sqmeow-result-float)`        Toggle result float
+---   `<Plug>(sqmeow-cancel)`              Cancel running query
+---   `<Plug>(sqmeow-add-connection)`      Add connection
+---   `<Plug>(sqmeow-scratch)`             Create scratchpad
 ---@tag sqmeow-keymaps
 ---@toc_entry Keymaps
 
 local M = {}
 
+---@private
 ---@class sqmeow.Keymap
 ---@field action string The name the configuration overrides it by.
 ---@field lhs string|string[] One key, or several that do the same thing.
 ---@field mode string|string[]|nil Defaults to normal mode.
 ---@field desc string Shown by which-key, by `:map`, and in the cheatsheet.
 
---- A mapping as it is applied, after the user's overrides.
+---@private
 ---@class sqmeow.ResolvedKeymap
 ---@field action string
 ---@field lhs string[] Empty for an action the user turned off.
@@ -120,7 +124,7 @@ M.defaults = {
     },
     { action = 'next_result', lhs = ']r', desc = "Show the next statement's result" },
     { action = 'prev_result', lhs = '[r', desc = "Show the previous statement's result" },
-    -- Not `e`, which is a word motion.
+    -- Keep `e` available for the word motion.
     { action = 'export', lhs = 'x', desc = 'Export the result to a file' },
     { action = 'export_selection', lhs = 'x', mode = 'x', desc = 'Export the selected rows' },
     -- How rows are shown.
@@ -268,7 +272,7 @@ M.defaults = {
   },
 }
 
---- Additional actions available for custom mappings.
+---@private
 ---@type table<string, { desc: string, run: fun() }>
 M.plug = {
   ['sqmeow-toggle'] = {
@@ -337,9 +341,9 @@ local function as_list(value)
   return value
 end
 
---- The mappings for one surface, after the user's overrides.
+---@private
 ---@param surface string A key in `M.defaults`, such as `result` or `detail`.
----@return sqmeow.ResolvedKeymap[] # In presentation order.
+---@return sqmeow.ResolvedKeymap[]
 function M.resolve(surface)
   local overrides = (require('sqmeow.config').get().keymaps or {})[surface] or {}
 
@@ -359,7 +363,7 @@ function M.resolve(surface)
   end, M.defaults[surface] or {})
 end
 
---- The first key an action is mapped to on a surface, or nil when it is unmapped.
+---@private
 ---@param surface string
 ---@param action string
 ---@return string|nil
@@ -371,14 +375,14 @@ function M.lhs(surface, action)
   end
 end
 
---- Actions that were taken out, and what took their place.
+--- Replacement mappings for removed actions.
 local REMOVED = {
   yank_cell = 'yanking was replaced by exporting: `x`, or `x` on a visual selection',
   yank_row = 'yanking was replaced by exporting: `x`, or `x` on a visual selection',
   yank_page = 'yanking was replaced by exporting: `x`, or `x` on a visual selection',
 }
 
---- Overrides that name an action the surface does not have.
+---@private
 ---@return string[]
 function M.problems()
   local problems = {}
@@ -409,10 +413,10 @@ function M.problems()
   return problems
 end
 
---- Bind a surface's mappings in one buffer.
+---@private
 ---@param surface string
 ---@param buf integer
----@param actions table<string, fun()> Action name to what it does.
+---@param actions table<string, fun()>
 function M.apply(surface, buf, actions)
   for _, entry in ipairs(M.resolve(surface)) do
     local run = actions[entry.action]
@@ -421,7 +425,7 @@ function M.apply(surface, buf, actions)
         vim.keymap.set(entry.mode, lhs, run, {
           buffer = buf,
           nowait = true,
-          -- which-key and `:map` both read this, so every mapping is self-describing.
+          -- which-key and `:map` display this description.
           desc = 'sqmeow: ' .. entry.desc,
         })
       end
@@ -429,7 +433,7 @@ function M.apply(surface, buf, actions)
   end
 end
 
---- Every surface's mappings, as lines, for the help file.
+---@private
 ---@return string[]
 function M.summary()
   local lines = {}
@@ -453,7 +457,7 @@ function M.summary()
   return lines
 end
 
---- Define the `<Plug>` mappings.
+---@private
 function M.register_plug()
   for name, entry in pairs(M.plug) do
     local mode = name == 'sqmeow-execute-selection' and { 'n', 'x' } or 'n'

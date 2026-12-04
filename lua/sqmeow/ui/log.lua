@@ -77,7 +77,7 @@ function M.reopen(entry)
     return utils.notify('the rows this query returned were not kept', vim.log.levels.WARN)
   end
 
-  -- A failure, a cancellation, or a statement that changed rows rather than returning any.
+  -- Failed, cancelled, or write-only queries may have no result to reopen.
   local state = require('sqmeow.core.state')
   local result = require('sqmeow.ui.result')
   local connection = entry.connection and state.connection_by_name(entry.connection)

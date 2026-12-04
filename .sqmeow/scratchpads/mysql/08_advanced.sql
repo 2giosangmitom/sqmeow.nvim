@@ -1,6 +1,6 @@
--- Advanced smoke checks: run after 02_create (03_read first is fine).
--- Tolerant of 04_update/05_delete results. Read-only against fixtures except
--- self-cleaning sqmeow_tmp_adv_* objects. Run statement-by-statement with <CR>.
+-- Run after 02_create. You can also run 03_read, 04_update, or 05_delete first.
+-- Press <CR> to run one statement at a time. Writes use scratch objects
+-- named sqmeow_tmp_adv_*, which the script removes.
 
 -- Aggregation: GROUP BY + HAVING.
 SELECT status, COUNT(*) AS orders, SUM(total_cents) AS revenue_cents,
@@ -71,7 +71,7 @@ WHERE n >= 4 ORDER BY n DESC;
 SELECT id, name FROM sqmeow_customers c WHERE NOT EXISTS
   (SELECT 1 FROM sqmeow_orders o WHERE o.customer_id = c.id) ORDER BY id;
 
--- CTE + recursive CTE (counter doubles as a loop equivalent).
+-- CTEs, including a recursive counter.
 WITH city_revenue AS (
   SELECT c.city, SUM(o.total_cents) AS revenue_cents
   FROM sqmeow_customers c JOIN sqmeow_orders o ON o.customer_id = c.id
@@ -104,8 +104,7 @@ SELECT customer_id, ordered_on, total_cents,
          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_orders
 FROM sqmeow_orders ORDER BY customer_id, ordered_on;
 
--- Join flavors. MySQL has no FULL OUTER JOIN or INTERSECT/EXCEPT:
--- the UNION and NOT EXISTS queries below are the idiomatic equivalents.
+-- Join examples, including a full outer join built with UNION.
 SELECT c.name, o.status FROM sqmeow_customers c
 JOIN sqmeow_orders o ON o.customer_id = c.id ORDER BY c.id LIMIT 5;
 SELECT c.name, o.id AS order_id FROM sqmeow_customers c
@@ -122,7 +121,7 @@ JOIN sqmeow_customers b ON b.city = a.city AND b.id > a.id ORDER BY a.city, a.id
 SELECT s.status, m.method FROM (SELECT DISTINCT status FROM sqmeow_orders) s
 CROSS JOIN (SELECT DISTINCT method FROM sqmeow_payments) m ORDER BY s.status, m.method;
 
--- Set operations: UNION (+ emulated EXCEPT via NOT EXISTS above).
+-- Set operations: UNION, UNION ALL, and a set difference using NOT IN.
 SELECT city FROM sqmeow_customers UNION SELECT category FROM sqmeow_products ORDER BY 1 LIMIT 8;
 SELECT city FROM sqmeow_customers UNION ALL SELECT city FROM sqmeow_customers ORDER BY 1 LIMIT 5;
 SELECT DISTINCT city FROM sqmeow_customers WHERE active = 1 AND city NOT IN
@@ -149,7 +148,7 @@ DELETE FROM sqmeow_tmp_adv WHERE total_cents < 2000;
 SELECT COUNT(*) AS remaining FROM sqmeow_tmp_adv;
 DROP TEMPORARY TABLE IF EXISTS sqmeow_tmp_adv;
 
--- View lifecycle (MySQL has no TEMPORARY VIEW, so drop guards keep reruns clean).
+-- Create, read, and drop a regular view. Drop any leftover copy before rerunning.
 DROP VIEW IF EXISTS sqmeow_tmp_adv_view;
 CREATE VIEW sqmeow_tmp_adv_view AS
 SELECT c.city, COUNT(o.id) AS orders FROM sqmeow_customers c

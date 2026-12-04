@@ -87,7 +87,7 @@ T['a view filters and sorts in the engine, and pages count what it holds'] = fun
   wait('the sort should arrive', function()
     return (rows()[1] or ''):match('^%s*2') ~= nil
   end)
-  -- bob's age is NULL, which sorts last whichever way, and carol is filtered out by the `o`.
+  -- Bob's NULL age sorts last in both directions. The `o` filter excludes Carol.
   eq(rows()[1]:match('^%s*(%d)'), '2')
 
   require('sqmeow.api.view').view({ filters = {}, sort = {} })
@@ -612,7 +612,7 @@ T[']r and [r move between the results of several statements'] = function()
   eq(#state.call.results, 3)
   eq(state.call.columns[1].name, 'first')
 
-  -- The update between them is a result of its own, which says how many rows it changed.
+  -- The middle result reports the UPDATE's affected row count.
   result.actions.next_result()
   eq(state.call.affected, 0)
   result.actions.next_result()

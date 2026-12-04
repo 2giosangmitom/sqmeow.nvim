@@ -43,7 +43,7 @@ local groups = {
 
 ---@type sqmeow.ErdView|nil
 local view = nil
---- Bumped by every request, so an answer for an older one is dropped.
+--- Request counter used to ignore stale replies.
 local token = 0
 
 local function config()

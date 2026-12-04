@@ -32,7 +32,6 @@ tracing-subscriber.workspace = true
 toml.workspace = true
 dotenvy.workspace = true
 
-# Forwarded to sqmeow-adapters: compile bundled SQLite/DuckDB sources for
-# static release archives. Regular builds stay on system shared libraries.
+# Forward to sqmeow-adapters to bundle SQLite and DuckDB in release archives.
 [features]
 bundled = ["sqmeow-adapters/bundled"]

@@ -1,7 +1,5 @@
---- Scratch buffers shared by result, drawer previews and similar views.
----
---- Groups the repeated `nvim_create_buf` + `nofile`/`hide` + `swapfile=false`
---- setup. Callers require this file directly; there is no re-export.
+--- Create scratch buffers for results and previews. Use `nofile`, hide the
+--- buffer when its window closes, and disable swap files.
 
 local M = {}
 

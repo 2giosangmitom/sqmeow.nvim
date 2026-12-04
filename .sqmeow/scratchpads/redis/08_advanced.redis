@@ -1,8 +1,7 @@
--- Advanced smoke checks: run after 02_create. Tolerant of 04_update/05_delete.
--- Reference fields are string IDs; follow them manually. Writes below touch
--- only sqmeow:smoke:tmp:* keys (confirm destructive prompts); fixtures stay
--- read-only. Run line-by-line with <CR>; EVAL covers server-side scripting
--- with locals and FOR loops. Delete checks return 0.
+-- Run after 02_create. You can also run 04_update or 05_delete first.
+-- Press <CR> to run one command at a time. Follow reference IDs manually.
+-- Writes touch only sqmeow:smoke:tmp:* keys; confirm prompts for those keys.
+-- EVAL shows locals and FOR loops. Delete checks return 0.
 
 TYPE sqmeow:smoke:customers:2
 -- OBJECT ENCODING is a Redis-only introspection command; Dragonfly omits it.
@@ -72,7 +71,7 @@ EVAL "local total = 0; for i = 1, 5 do total = total + i end; return total" 0
 EVAL "return redis.call('HGET', KEYS[1], 'name')" 1 sqmeow:smoke:customers:1
 EVAL "local n = 0; for _, k in ipairs(redis.call('HKEYS', KEYS[1])) do n = n + 1 end; return n" 1 sqmeow:smoke:orders:2
 
--- Keyspace scan; a non-zero cursor means: keep scanning with that cursor.
+-- Continue the keyspace scan with the returned cursor until it is zero.
 SCAN 0 MATCH sqmeow:smoke:tmp:* COUNT 100
 EXISTS sqmeow:smoke:tmp:str sqmeow:smoke:tmp:missing
 

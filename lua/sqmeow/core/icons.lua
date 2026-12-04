@@ -78,8 +78,7 @@ function M.get(kind)
   if icon == nil then
     icon = (configured().types or {})[kind]
   end
-  -- `icons` also holds the marker and grid tables, and a caller asking for one of those by mistake
-  -- should get a space rather than a table where a line is being built.
+  -- Return a space if a caller asks for a group of icons instead of a glyph.
   if type(icon) ~= 'string' then
     icon = ' '
   end

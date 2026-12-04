@@ -164,7 +164,7 @@ function M.start()
   ---@cast handshake sqmeow.EngineInfo
 
   info = handshake
-  -- A new engine numbers its calls from one again, so nothing kept by call id still holds.
+  -- Discard state from the old engine before it can match a reused call id.
   require('sqmeow.rpc.events').on_engine_restart()
   M.configure()
   return channel
@@ -198,7 +198,7 @@ function M.stop()
     return
   end
 
-  -- Ask first, so the engine can close its pools, then make sure it is gone.
+  -- Request shutdown so the engine can close its pools before stopping the job.
   local job = channel
   expected_exit[job] = true
   pcall(vim.rpcrequest, job, 'shutdown', vim.empty_dict())

@@ -1,7 +1,6 @@
--- Connections and queries go through the public API (`sqmeow.api.connection`,
--- `sqmeow.api.query`), the way the editor drives them; metadata, edits and cancellation go
--- through the RPC client the plugin itself uses. Every engine event is recorded here, so a case
--- can wait for the one it caused.
+-- Use the public connection and query APIs. Send metadata, edit, and
+-- cancellation requests through the plugin's RPC client. Record all engine
+-- events so tests can wait for the replies they trigger.
 
 local rpc = require('sqmeow.rpc.client')
 
@@ -44,7 +43,7 @@ for _, name in ipairs({
   end)
 end
 
--- The cases assert on RPC results and often produce expected errors in the message area.
+-- Suppress expected notifications. Tests assert on the RPC replies.
 vim.notify = function() end
 
 --- Wait for `condition`, failing with `what` after `timeout` milliseconds.
@@ -72,7 +71,7 @@ local function request_id()
   return 1000000 + next_request
 end
 
---- Call an engine method and answer `{ ok, value, error }` instead of raising.
+--- Call an engine method and report errors in `{ ok, value, error }`.
 ---@param method string
 ---@param args table|nil
 ---@return table
@@ -84,7 +83,7 @@ function M.request(method, args)
   return { ok = true, value = value }
 end
 
---- Change engine settings (`max_rows`, `timeout_ms`, `history_size`), answering what applied.
+--- Set `max_rows`, `timeout_ms`, and `history_size`; return the effective settings.
 ---@param options table
 ---@return table
 function M.configure(options)
@@ -275,7 +274,7 @@ function M.plan(call_id, changes)
   return M.request('plan', { call_id = call_id, changes = changes })
 end
 
---- Start an apply and answer a handle to wait on, or `{ error }` when it was refused.
+--- Start applying edits. Return a handle to wait on, or `{ error }` on refusal.
 ---@return table
 function M.apply_start(statements, call_id, opts)
   local conn_id = (opts or {}).conn or M.conn
@@ -291,7 +290,7 @@ function M.apply_start(statements, call_id, opts)
   return { conn_id = conn_id, after = before }
 end
 
---- Wait for the apply a handle names to finish, answering its `apply:done` payload.
+--- Wait for the edit batch and return its `apply:done` payload.
 ---@return table
 function M.apply_wait(handle, timeout)
   if handle.error then
@@ -380,7 +379,7 @@ function M.routine_source(schema, name, kind, conn_id)
   )
 end
 
---- The schema a connection opens on: the one introspection marks default, else the first.
+--- Use the schema marked as default, or the first listed schema.
 function M.default_schema(conn_id)
   local top = M.introspect({}, conn_id)
   if top.error then

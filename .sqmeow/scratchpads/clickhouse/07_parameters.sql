@@ -1,5 +1,5 @@
 -- Run after 04_update and before 06_cleanup.
--- Values use server-side typed parameters, not SQL interpolation.
+-- ClickHouse binds typed values on the server.
 -- @param customer_id int = 2
 -- @param min_total int = 1000
 -- @param status text = shipped

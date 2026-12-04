@@ -21,8 +21,8 @@ local T = MiniTest.new_set({
 })
 
 local adapters = {
-  -- Selection and unsaved-buffer handling are shared Lua logic. The Node integration suite
-  -- (tests/integration) covers dialect boundaries and each server through RPC.
+  -- Selection and unsaved-buffer handling are shared Lua logic.
+  -- tests/integration covers statement boundaries for each dialect.
   sqlite = { url = 'sqlite::memory:' },
   duckdb = { url = 'duckdb::memory:' },
 }

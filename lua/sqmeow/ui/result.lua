@@ -45,7 +45,7 @@ local tbl = nil
 --- Whether the last draw rendered a table grid with column headers.
 local has_grid = false
 
---- Close the sticky header window. It shares the grid's buffer, so only the window goes away.
+--- Close the sticky header window and keep the shared grid buffer.
 local function close_sticky()
   if sticky_win and vim.api.nvim_win_is_valid(sticky_win) then
     pcall(vim.api.nvim_win_close, sticky_win, true)
@@ -74,7 +74,7 @@ local function open_sticky(grid, width)
       width = width,
       height = 1,
       focusable = false,
-      -- 'none' so it does not inherit 'winborder': the header reads as part of the grid.
+      -- Override 'winborder' so the header looks like part of the grid.
       border = 'none',
       noautocmd = true,
       zindex = 45,
@@ -83,8 +83,8 @@ local function open_sticky(grid, width)
   if ok and type(id) == 'number' and vim.api.nvim_win_is_valid(id) then
     return id
   end
-  -- Neovim can create the float before reporting an error. Recover only new windows
-  -- matching this attempt; existing previews of the result buffer belong to their owners.
+  -- Neovim can create the float before reporting an error. Recover a matching
+  -- window created by this call and leave existing previews alone.
   for _, created in ipairs(vim.api.nvim_list_wins()) do
     if not before[created] and vim.api.nvim_win_is_valid(created) then
       local cfg = vim.api.nvim_win_get_config(created)
@@ -134,9 +134,8 @@ local function update_sticky()
 
   local win_w = vim.api.nvim_win_get_width(win)
   local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
-  -- The header keeps the grid's own rendering: same buffer, same highlights, same alignment.
-  -- The gutter is part of that alignment, so it is copied too: a header without the grid's
-  -- number/sign/fold columns would start that many cells to the left of its own data.
+  -- The header shares the grid buffer and highlights. Match the number, sign,
+  -- and fold columns so the header stays aligned with the data.
 
   if not sticky_win or not vim.api.nvim_win_is_valid(sticky_win) then
     local id = open_sticky(win, win_w)
@@ -167,8 +166,7 @@ local function update_sticky()
   end
 
   if sticky_win and vim.api.nvim_win_is_valid(sticky_win) then
-    -- Copy the options that decide where the text area starts and how it is drawn, so the header
-    -- sits exactly on the grid's columns whatever gutter the grid has.
+    -- Match the grid's gutter and text rendering so columns line up.
     local src = vim.wo[win]
     local wo = vim.wo[sticky_win]
     wo.wrap = src.wrap
@@ -377,7 +375,7 @@ function M.describe(summary, highlight)
     end
     table.insert(parts, elapsed)
   end
-  -- A result from the log is what the query returned then, and the table may say otherwise now.
+  -- Archived rows may differ from the current table.
   if summary.ran_at then
     table.insert(parts, 'ran ' .. require('sqmeow.ui.log').ago(summary.ran_at))
   end
@@ -497,7 +495,7 @@ local function measure(columns, hidden)
       local name = utils.truncate(column.name, cap, glyphs().ellipsis)
       local header = vim.api.nvim_strwidth(name)
       if icon then
-        -- The icon is chrome rather than content.
+        -- The text width cap does not include the header icon.
         header = header + vim.api.nvim_strwidth(icon) + 1
       end
 
@@ -801,7 +799,7 @@ function M.show_page(offset)
 
   local size = page_size()
   local total = call.view_rows or call.rows or 0
-  -- Past either end settles on the last or first page rather than emptying the view.
+  -- Clamp navigation to the first or last page.
   local last = math.max(math.ceil(total / size) - 1, 0) * size
   offset = math.max(math.min(offset, last), 0)
 
@@ -1588,9 +1586,8 @@ end
 
 --- The table a result column comes from, or nil when it is computed.
 ---
---- Provenance names the table column behind each displayed column, so aliases and
---- duplicate headers still resolve. Without provenance, the query's own `FROM` table is
---- used and header names stand in for table column names.
+--- Use column provenance to resolve aliases and duplicate headers. If it is
+--- unavailable, use the query's `FROM` table and the displayed column names.
 ---@param call sqmeow.CallSummary
 ---@param column integer|nil Zero-based result column; nil asks for the first table.
 ---@return { schema: string, relation: string, columns: { index: integer, name: string }[] }|nil
@@ -1652,9 +1649,8 @@ end
 
 --- Follow an outgoing (`gd`) or incoming (`gr`) foreign key for a specific cell and row.
 ---
---- The engine builds the key predicates from the retained row, so the cell only needs to
---- say which column it is. Staged edits are refused because the database does not have
---- them yet.
+--- Pass the column index. The engine builds the predicates from retained values.
+--- Reject staged edits that the database does not have yet.
 ---@param direction 'outgoing'|'incoming'
 ---@param cell { column: integer, name: string, is_null?: boolean }|nil
 ---@param opts { row: integer|nil, retained?: boolean }|nil The retained row, and whether staged edits can be ignored.

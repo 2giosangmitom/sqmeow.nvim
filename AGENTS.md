@@ -1,65 +1,35 @@
 # AGENTS.md
 
-## What this is
-
-sqmeow.nvim is a Neovim database client split across two processes. The Lua plugin (`lua/sqmeow/`) owns editor state: windows, buffers, keymaps, configuration, connection selection, and rendering, and never speaks to a database driver. The Rust engine (`crates/sqmeow-core/`) owns live connections, query execution, cancellation, retained results, and archives, and never touches buffers. They speak MessagePack-RPC over stdio: Lua calls, the engine replies and emits completion events. Closing the channel or calling `shutdown` stops the engine.
-
-## Repository map
-
-| Path                      | Responsibility                                                                                    |
-| ------------------------- | ------------------------------------------------------------------------------------------------- |
-| `lua/sqmeow/api/`         | Public Lua API: connections, queries, views, exports                                              |
-| `lua/sqmeow/rpc/`         | Process lifecycle (`client.lua`) and event dispatch (`events.lua`)                                |
-| `lua/sqmeow/ui/`          | Drawer, result grid, detail, filter/sort, edit and connection forms                               |
-| `lua/sqmeow/server/`      | Engine install, binary lookup, session persistence, history                                       |
-| `crates/sqmeow-db/`       | Adapter trait, result/value types, retained views, edits, export, SQL parsing                     |
-| `crates/sqmeow-adapters/` | One module per dialect; `Backend` erases the concrete adapter                                     |
-| `crates/sqmeow-core/`     | Engine binary, RPC transport and framing (`src/rpc/`), handlers (`src/server/`)                   |
-| `tests/ui/`               | Lua `mini.test` suite for UI and pure Lua logic; `minit.lua` also drives doc generation           |
-| `tests/integration/`      | Lua `mini.test` suite exercising the plugin and engine in headless Neovim against real databases |
-| `doc/sqmeow.txt`          | Generated Vim help; never edit by hand                                                            |
-
-Architecture background: [DeepWiki](https://deepwiki.com/2giosangmitom/sqmeow.nvim).
+sqmeow.nvim uses MessagePack-RPC over stdio. Lua owns editor state and buffers. Rust owns database connections, queries, cancellation, and retained results.
 
 ## Workflow
 
-[mise](https://mise.jdx.dev) supplies the toolchain from `mise.toml`: Rust, Neovim, the Lua linters, and the DuckDB C library with headers (it also sets `DUCKDB_LIB_DIR`, `DUCKDB_INCLUDE_DIR`, and the loader path). SQLite links against the system `libsqlite3`. Run `mise install` once, then everything through `mise run <task>`; `mise tasks` lists them.
+Run `mise install` and `mise run docs:check` on a fresh checkout. The docs task fetches the plugins LuaLS needs in `.tests/`. `mise run test:ui` installs the SQL parser.
 
 ```sh
-mise run docs:check  # bootstrap .tests/ plugins for LuaLS, then check generated help
-mise run build       # release engine, preferred at runtime
-mise run build:debug # faster iteration
+mise run build:debug
 mise run fmt
 mise run lint
-mise run test        # test:rust + test:ui + test:integration
-mise run ci          # docs:check, lint, test, as CI runs them
+mise run test:rust
+mise run test:ui
+mise run test:integration [dialect] [case]
 ```
 
-Run `mise run docs:check` once on a fresh checkout; LuaLS needs the plugins it downloads into `.tests/`. `mise run test:ui` also installs the SQL Tree-sitter parser.
+- Run lint and the suites that cover your change. `mise run ci` runs all checks.
+- Use `SQMEOW_CARGO_FLAGS='-j 1'` on low-memory machines. Reserve `bundled` for distribution builds.
+- `mise run build` builds the release engine. Lookup order: `core.path/bin`, `target/release`, `target/debug`. Run `:Sqmeow restart` after manual rebuilds.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for Docker test services and `SQMEOW_TEST_<DIALECT>_URL`.
 
-- Narrow checks while iterating: `mise run lint:rust`, `mise run lint:lua`, `mise run test:rust`, `mise run test:ui`, `mise run test:integration`, or `cargo test -p <crate> <filter>`. Finish with `mise run lint` plus the suites covering your change.
-- On low-memory machines, add `SQMEOW_CARGO_FLAGS='-j 1'` to any task that runs Cargo.
-- Never enable the `bundled` Cargo feature for dev, test, or lint; only `dist-build` uses it.
+## Repository map
 
-### Database tests
-
-`mise run db:up` starts the Docker services; `mise run db:down` stops them and deletes their data. The integration suite discovers running Compose services (`tests/integration/servers.lua`) and skips unavailable servers. `SQMEOW_TEST_<DIALECT>_URL` overrides discovery for that dialect. Use `mise run test:integration postgres` for one file, or `mise run test:integration postgres 'cancelled apply'` to filter cases. Each integration file gets a temporary data directory; the UI suite keeps its data under `.tests/` and wipes it before each run.
-
-### Writing tests
-
-Rust keeps unit tests only, for logic that needs no database; `rstest` named cases suit the same behavior over multiple inputs. Connectivity, CRUD, and dialect regressions go in `tests/integration/`. Reserve larger scenarios for transactions, cancellation, and editor state, and do not re-create a whole scenario when a targeted test will do.
-
-A new dialect needs connectivity and CRUD coverage in `tests/integration/test_<dialect>.lua`; UI and pure Lua behavior goes in the suite under `tests/ui/`. Both use `mini.test`.
-
-### Which engine binary loads
-
-Lookup order is `core.path/bin`, then `target/release`, then `target/debug`. Both Lua test tasks build debug and refresh an existing release binary. After a manual rebuild, check which binary is in use and run `:Sqmeow restart`.
+- `lua/sqmeow/`: Public API in `api/`, engine client and events in `rpc/`, Neovim views in `ui/`, and install, session, and history in `server/`.
+- `crates/sqmeow-core/`: Engine and RPC handlers. `crates/sqmeow-db/`: Shared database types, parsing, and result operations. `crates/sqmeow-adapters/`: Dialect implementations.
+- `tests/ui/`: UI and Lua tests. `tests/integration/`: Connectivity, CRUD, and dialect regressions. Both use `mini.test`. Rust tests are database-free; use `rstest` for multiple inputs. Prefer targeted tests.
 
 ## Invariants
 
-- Lua owns editor/UI state; Rust owns connections, cancellation, and retained results. No database driver in Lua, no buffer mutation in Rust.
-- RPC changes need dispatch in `crates/sqmeow-core/src/server/mod.rs`, the handler module, `lua/sqmeow/rpc/{client,events}.lua`, and API callers. Long-running methods must queue the acceptance reply before starting work so Lua records the id before completion events arrive; failures after acceptance are events, not RPC errors.
-- stdout carries RPC frames only. Send diagnostics to stderr through `tracing`; `SQMEOW_LOG` sets verbosity and `:Sqmeow messages` shows collected lines.
-- Filtering, sorting, and aggregation run on retained snapshots and must not re-run the query; only an explicit refresh does. Preserve original row indices and key columns for staged edits so edits target real rows, not display positions.
-- Help is generated. Edit the EmmyLua prose and annotations in the inputs that `scripts/minidoc.lua` lists (`lua/sqmeow/init.lua`, `config.lua`, `keymap.lua`, `api/*.lua`), run `mise run docs`, and commit `doc/sqmeow.txt`. `mise run docs:check` fails on any diff.
-- A new dialect gets a module under `crates/sqmeow-adapters/src/`, wiring in `Backend` and `supported()`, a `Dialect::from_url` scheme, an integration test at `tests/integration/test_<dialect>.lua`, a `compose.yaml` service, and an entry in `tests/integration/servers.lua`.
+- Keep database drivers in Rust and buffer changes in Lua. Stdout is for RPC frames; log to stderr via `tracing` (`SQMEOW_LOG`, `:Sqmeow messages`).
+- Update RPC changes in core dispatch (`src/server/mod.rs`), the handler, Lua's `rpc/{client,events}.lua`, and API callers. Queue acceptance before async work. Report later failures as events.
+- Filter, sort, and aggregate retained results. Only an explicit refresh reruns the query. Preserve original row indices and key columns for staged edits.
+- Edit help in the Lua inputs listed in `scripts/minidoc.lua`, then run `mise run docs`. Never edit `doc/sqmeow.txt` by hand.
+- For a new dialect, add an adapter and wire up `Backend`, `supported()`, and `Dialect::from_url`. Add `tests/integration/test_<dialect>.lua`, a service in `compose.yaml`, and a discovery entry in `tests/integration/servers.lua`.

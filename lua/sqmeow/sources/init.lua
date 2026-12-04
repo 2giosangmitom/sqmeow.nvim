@@ -1,7 +1,8 @@
---- Where connections come from.
+--- Load and update saved connection definitions.
 ---
---- Source modules load definitions; this module owns name uniqueness, provenance,
---- and write routing. Definitions can exist without a live database connection.
+--- Source modules read definitions. This module resolves name conflicts,
+--- records each definition's source, and sends changes to the writable source.
+--- Reading definitions requires no live database connection.
 
 local M = {}
 
@@ -45,9 +46,8 @@ local function valid(entry)
 end
 
 --- Read project definitions, then saved connections. Both sources are always enabled.
---- The first valid entry for a name wins. Invalid entries and source failures
---- are collected as problems without discarding entries from other sources.
---- New problems are also shown as a warning.
+--- Keep the first valid entry for each name. Report invalid entries and
+--- source failures alongside usable entries. Warn about new problems.
 ---@return sqmeow.ConnectionSpec[] connections In source order, names unique.
 ---@return string[] problems Everything that went wrong.
 function M.load()
@@ -91,8 +91,8 @@ function M.load()
   return connections, problems
 end
 
---- Reload sources and find the first accepted definition with this name.
---- Discards source diagnostics; callers needing them should use load() directly.
+--- Reload sources and find the accepted definition by name.
+--- Call `load()` directly if you also need source diagnostics.
 ---@param name string
 ---@return sqmeow.ConnectionSpec|nil
 function M.find(name)
@@ -132,8 +132,7 @@ function M.update(name, connection)
   return require('sqmeow.sources.file').update(name, connection)
 end
 
---- Delete a saved connection, by the name it is saved under. Only the file source is writable,
---- so a connection from any other source cannot be deleted.
+--- Delete a saved connection by name. Only the file source supports deletion.
 ---@param name string
 ---@return boolean written
 ---@return string|nil error

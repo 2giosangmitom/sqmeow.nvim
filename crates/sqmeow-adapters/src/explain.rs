@@ -1,3 +1,5 @@
+//! Shared helpers for normalizing and validating adapter execution plans.
+
 use sqmeow_db::{
     adapter::ExplainPlan,
     error::{Error, Result},

@@ -6,7 +6,7 @@ local utils = require('sqmeow.core.utils')
 
 local popup = nil
 
---- The lines describing one surface's mappings.
+--- List the mappings for one sqmeow window.
 ---@param surface string
 ---@return string[]
 function M.lines(surface)
@@ -18,8 +18,7 @@ function M.lines(surface)
   local keys = {}
   for index, entry in ipairs(entries) do
     keys[index] = table.concat(entry.lhs, ', ')
-    -- Two surfaces bind `<CR>` twice, once per mode, and a list that showed them as the same key
-    -- twice would be a puzzle rather than a reference.
+    -- Show modes when the same key is bound more than once, such as `<CR>`.
     if entry.mode ~= 'n' then
       keys[index] = ('%s (%s)'):format(keys[index], entry.mode)
     end

@@ -135,7 +135,7 @@ T['read cancellation keeps the connection usable'] = function()
 end
 
 T['a read-only connection stays read-only after set_config'] = function()
-  -- A function that writes, so a statement that looks like a read reaches the server.
+  -- Use a SELECT that calls a writing function to exercise the server's read-only check.
   db.run('drop table if exists read_only_target')
   db.run('create table read_only_target (id int)')
   db.run(

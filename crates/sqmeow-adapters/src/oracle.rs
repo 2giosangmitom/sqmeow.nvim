@@ -1,12 +1,12 @@
 //! The Oracle Database adapter, through the pure-Rust `oracledb` driver.
 //!
-//! The driver is synchronous, so every database call runs on a blocking
-//! thread, like the DuckDB adapter. One connection serves queries and edits;
-//! a second serves the drawer, which a long query does not hold up.
+//! The synchronous driver runs on blocking threads, as DuckDB does. Use a
+//! second connection for the drawer so it stays responsive during queries
+//! and edits.
 //!
-//! The driver cannot stop a running query from another connection, so a
-//! cancellation prevents queued work from starting. Once SQL starts, await its
-//! actual outcome rather than reporting cancellation for a committed write.
+//! The driver cannot stop a query from another connection. Cancellation can
+//! stop queued work. Once SQL starts, report its actual outcome, including
+//! writes that committed after a cancellation request.
 
 use std::sync::{
     Arc, Mutex,
@@ -53,9 +53,8 @@ pub struct OracleAdapter {
     default_schema: String,
 }
 
-/// Retain the login settings so a dead session can be replaced on the next
-/// request. Failed operations are never replayed: a write may have committed
-/// before the connection was lost.
+/// Keep login settings to reconnect on the next request. A failed write may
+/// already have committed, so reconnect without replaying the failed request.
 struct Session {
     connection: Option<oracledb::Connection>,
     config: oracledb::Config,
@@ -306,10 +305,9 @@ impl OracleAdapter {
         Ok(rows)
     }
 
-    /// Run a metadata query that answers a `LONG` column, such as
-    /// `data_default` or `search_condition`. The driver's cached statements
-    /// misread those on re-execute and desynchronize the session with
-    /// `unknown TTC message type` errors, so these queries skip the cache.
+    /// Run an uncached metadata query that returns a `LONG`, such as
+    /// `data_default` or `search_condition`. Reusing a cached statement can
+    /// desynchronize the session with `unknown TTC message type` errors.
     fn query_long<T>(
         meta: &oracledb::Connection,
         sql: &str,
@@ -1912,8 +1910,7 @@ fn explain_plan(
     started: Instant,
 ) -> Result<ResultSet> {
     ensure_plan_table(connection)?;
-    // A shared PLAN_TABLE serves every session: tag this plan so the
-    // read-back cannot catch another session's.
+    // Tag the plan to read it back from the shared PLAN_TABLE without mixing sessions.
     static PLAN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1971,10 +1968,9 @@ fn stores_plsql(statement: &str) -> bool {
     )
 }
 
-/// Run stored PL/SQL as dynamic SQL, so its placeholders stay inside the
-/// string literal and the driver sees no binds at all. Handing the driver
-/// NULLs does not work: the server reads `:NEW` as a correlation name with
-/// no bind slot, and extra binds fail the execute.
+/// Wrap stored PL/SQL in dynamic SQL to keep its placeholders inside a string
+/// literal. Oracle treats `:NEW` as a correlation name with no bind slot.
+/// The driver would otherwise try to bind it and fail.
 fn immediate_block(statement: &str) -> String {
     format!(
         "BEGIN EXECUTE IMMEDIATE '{}'; END;",
@@ -2209,7 +2205,7 @@ fn json_value(value: &oracledb::JsonValue) -> serde_json::Value {
     }
 }
 
-/// A value no branch decodes, kept as the driver's text rather than dropped.
+/// Preserve the driver's text for values we cannot decode.
 fn unsupported(name: &str, row: &oracledb::Row, index: usize) -> Cell {
     let raw = row
         .get::<Option<String>>(index)

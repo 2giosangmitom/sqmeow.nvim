@@ -1,31 +1,31 @@
 *sqmeow.txt*  A database client for Neovim
 
                                                                    *sqmeow.nvim*
-Browse databases, run queries, and edit results without leaving Neovim.
+Browse databases, run queries, and edit results inside Neovim.
 
-The plugin has two sides: Lua code draws the windows you see (the drawer
-on the side, scratchpads where you write queries, the grid that shows
-results), while a separate Rust engine talks to your databases and holds
-the results. That split keeps the editor responsive while queries run.
-See README.md for installation, then follow |sqmeow-quickstart| below.
-Use |sqmeow-commands| for commands and |sqmeow-api| for Lua.
+Lua draws the drawer, scratchpads, and result grid. A separate Rust engine
+manages connections, queries, cancellation, and retained results.
+For installation, see README.md. To run your first query, see
+|sqmeow-quickstart|. For reference, see |sqmeow-commands|, |sqmeow-config|,
+|sqmeow-keymaps|, and |sqmeow-api|.
 
 ------------------------------------------------------------------------------
 Contents ~
   Introduction ................................................. |sqmeow.nvim|
   Quick start ............................................ |sqmeow-quickstart|
   Commands ................................................. |sqmeow-commands|
-  Making a connection .................................... |sqmeow-connecting|
+  Connections ............................................ |sqmeow-connecting|
   Connection sources ........................................ |sqmeow-sources|
   Project connections ....................................... |sqmeow-project|
   Credentials and SSH ................................... |sqmeow-credentials|
-  Which database a query runs on ............................. |sqmeow-active|
+  Target connection .......................................... |sqmeow-active|
   Query and result workflow ................................. |sqmeow-queries|
-  The query log ............................................. |sqmeow-history|
-  Auto-completion ........................................ |sqmeow-completion|
+  Query log and paths ....................................... |sqmeow-history|
+  Completion ............................................. |sqmeow-completion|
   Troubleshooting ................................... |sqmeow-troubleshooting|
   Configuration .............................................. |sqmeow-config|
   Keymaps ................................................... |sqmeow-keymaps|
+  Lua API ....................................................... |sqmeow-api|
   Relationships ....................................... |sqmeow-relationships|
   Schema structure ........................................... |sqmeow-schema|
   Entity-relationship diagram ............................... |sqmeow-diagram|
@@ -35,88 +35,80 @@ Contents ~
 Quick start ~
 
 1. Run `:Sqmeow` to open the drawer and result window.
-2. Press `A` to add a connection, or create |sqmeow-project| configuration.
-3. Press <CR> on a connection to open it; `u` selects it for queries.
-4. Press `a` to create a scratchpad, such as `example.sql`.
-5. Write `SELECT 1;`, then press <CR> to run the statement under the cursor.
+2. Press `A` to add a connection, or set up |sqmeow-project|.
+3. Press `<CR>` on a connection to open it; press `u` to select it.
+4. Press `a` to create a scratchpad (e.g. `example.sql`).
+5. Write `SELECT 1;` and press `<CR>` to run the statement under the cursor.
 
-A few words so the steps make sense. The drawer is the sidebar that lists
-your connections, tables, scratchpads, and history. A scratchpad is an
-ordinary SQL file where you write and run queries. The result window shows
-what came back in a grid you can page, filter, and edit.
-
-Visual <CR> runs the selected lines and <leader>E runs the whole buffer.
-In the result, `L`/`H` turn pages and `K` shows the full row. Press `?` in
-any window to see its mappings. Closing a window only hides it; your
-connection stays open until `:Sqmeow disconnect`.
+In Visual mode, `<CR>` runs the selection. `<leader>E` runs the whole
+buffer. In the result grid, `L`/`H` turn pages and `K` opens row details.
+Press `?` in any sqmeow window to see its mappings. Connections stay open
+when you close a window. To close a connection, run `:Sqmeow disconnect`.
 
 ------------------------------------------------------------------------------
                                                                *sqmeow-commands*
 Commands ~
 
-`:Sqmeow` opens the drawer and result window. Every subcommand completes
-with <Tab>, so you can explore by typing `:Sqmeow ` and pressing <Tab>.
-Brackets below mark arguments you may leave out.
+`:Sqmeow` opens the drawer and result window. Press `<Tab>` to complete
+subcommands. Brackets mark optional arguments.
 
 Connections:
-  :Sqmeow add                  Add a connection through an input form.
-  :Sqmeow save [name url]      Save a connection URL, or prompt for the current one.
-  :Sqmeow edit [name]          Edit a saved connection; without a name, pick from a list.
-  :Sqmeow remove {name}        Delete a saved entry and close its connection.
-  :Sqmeow use [name]           Make an open connection the active one, or pick from a list.
-  :Sqmeow bind [name|none]     Pin this buffer to a connection, clear the pin, or show it.
-  :Sqmeow disconnect          Close the current connection and its child databases.
+  :Sqmeow add                 Add a connection via input form.
+  :Sqmeow save [name url]     Save a connection URL (prompts if omitted).
+  :Sqmeow edit [name]         Edit a saved entry (prompts picker if omitted).
+  :Sqmeow remove {name}       Delete a saved entry and close its connection.
+  :Sqmeow use [name]          Set an open connection active (picker if omitted).
+  :Sqmeow bind [name|none]    Pin buffer to a connection, clear, or inspect.
+  :Sqmeow disconnect          Close the active connection and child databases.
 
 Queries and results:
-  :Sqmeow scratch [name]       Create a named scratchpad, or prompt for a name.
-  :Sqmeow execute [sql]        Run the given SQL, or the whole buffer when omitted.
-  :[range]Sqmeow execute      Run an inclusive line range, e.g. `:2,5Sqmeow execute`.
-  :Sqmeow statement           Run the single statement under the cursor.
-  :Sqmeow cancel              Ask a running query or edit apply to stop.
-  :Sqmeow next / prev         Turn the displayed result page.
-  :Sqmeow review              Review staged edits before applying them.
-  :Sqmeow export [format] [path|clipboard]
-                              Export as csv, json, or sql; prompts when no destination is given.
-  :Sqmeow log [clear]         Reopen a logged result, or wipe the saved history.
+  :Sqmeow scratch [name]      Create a scratchpad (prompts if omitted).
+  :Sqmeow execute [sql]       Run SQL, or the whole buffer if omitted.
+  :[range]Sqmeow execute      Run line range (e.g. `:2,5Sqmeow execute`).
+  :Sqmeow statement           Run the statement under the cursor.
+  :Sqmeow explain [--analyze] [sql]
+                              Explain statement (supports range or cursor).
+  :Sqmeow cancel              Cancel the active query or edit batch.
+  :Sqmeow next / prev         Next or previous result page.
+  :Sqmeow next_result / prev_result
+                              Next or previous statement result.
+  :Sqmeow review              Review and apply staged edits.
+  :Sqmeow export [fmt] [dest] Export as csv, json, or sql to path or clipboard.
+  :Sqmeow log [clear]         Reopen a past result, or clear saved history.
 
 Windows and engine:
-  :Sqmeow toggle              Show both windows, or hide them when visible.
+  :Sqmeow toggle              Show or hide drawer and result windows.
   :Sqmeow drawer              Open the drawer.
   :Sqmeow open / close        Show or hide the result window.
-  :Sqmeow float               Move the result between a split and a floating window.
-  :Sqmeow install [method] [version]
-                              Install the engine by download or cargo build.
+  :Sqmeow float               Toggle result between split and float.
+  :Sqmeow diagram [tbl] [hops]
+                              Open schema or table ER diagram.
+  :Sqmeow install [method] [ver]
+                              Install engine by download or cargo build.
   :Sqmeow start / stop / restart
-                              Manage the background engine process.
-  :Sqmeow messages            Show recent engine log messages.
-  :Sqmeow health              Run :checkhealth sqmeow.
+                              Manage the engine process.
+  :Sqmeow messages            Show recent engine logs.
+  :Sqmeow health              Run `:checkhealth sqmeow`.
 
-Project connections live in their TOML file, so edit them there instead of
-with these commands. `remove` still closes their open connections; it just
-cannot delete the definition itself. Stopping or restarting the engine
-closes connections and drops in-memory results, but anything archived to
-disk stays available through |sqmeow-history|.
+Edit project connections in `.sqmeow/connections.toml`. For these
+entries, `remove` closes the connection and leaves the file intact.
+Stopping or restarting the engine closes connections and clears
+in-memory results. Disk archives remain available in |sqmeow-history|.
 
 ------------------------------------------------------------------------------
                                                              *sqmeow-connecting*
-Making a connection ~
+Connections ~
 
-`:Sqmeow add` (or `A` in the drawer) opens a form with named fields such
-as host, port, and user. Prefer pasting a full URL instead? Choose the
-`Connection string` option and paste it there, including any driver
-options or credential templates.
-Press `e` on a saved entry to change it. New URL, read-only, and SSH
-settings apply the next time you connect; renaming only relabels the
-already-open connection.
+Use `:Sqmeow add` or press `A` in the drawer to add a connection. Fill
+in the fields or paste a URL under `Connection string`. Press `e` on a
+saved entry to edit it. Reconnect to apply URL, read-only, or SSH changes.
 
-You may leave the database field empty. Where the server allows it, the
-connection then lists its databases so you can browse and open them.
-PostgreSQL databases open as child connections named `connection/database`.
-`:Sqmeow use` marks one of the already-open connections as active; it never
-opens a saved entry by itself. From Lua, open saved entries with
+Leave the database field empty to list databases on supported servers.
+Open each database as `connection/database`. Switch between open
+connections with `:Sqmeow use`. To open a saved entry from Lua, call
 |sqmeow.api.connection.connect_named()|.
 
-Common URL forms: >text
+Common URL schemes: >text
   postgres://user:password@localhost:5432/app
   mysql://user:password@localhost:3306/app
   mssql://sa:password@localhost:1433/master
@@ -129,28 +121,23 @@ Common URL forms: >text
   clickhouse://localhost:8123/default
   oracle://user:password@localhost:1521/FREEPDB1
 <
-In URLs, percent-encode reserved characters in credentials, writing `@`
-as `%40` for example. The input form and the project field loader do this
-encoding for you, so it only matters for hand-written URLs.
-For Redis Cluster or Sentinel, connect through a URL with `redis+cluster://`
-or `redis+sentinel://`; project TOML has no separate fields for these modes.
+Percent-encode special credential characters (e.g. `@` as `%40`) in manual
+URLs; forms and TOML fields encode them for you. Use `redis+cluster://` or
+`redis+sentinel://` URLs for Redis Cluster or Sentinel.
 
 ------------------------------------------------------------------------------
                                                                 *sqmeow-sources*
 Connection sources ~
 
-Connections come from two places, and both are always loaded, in this
-order. Project definitions are for sharing with your team through git;
-saved connections are personal, kept in your Neovim data directory.
-When two entries share a name, the conflict is reported and the project
-entry wins. When one source fails, its error is reported but the other
-source's entries still show up. Listing definitions never touches the
-database; nothing connects until you open one.
+Connections load from two sources without connecting to any database:
+  project   Nearest `.sqmeow/connections.toml`; see |sqmeow-project|.
+  file      JSON array in `core.path/connections.json`.
 
-  project   Nearest .sqmeow/connections.toml; see |sqmeow-project|.
-  file      JSON array in core.path/connections.json.
+If both sources have the same name, sqmeow uses the project entry and
+warns you. `:Sqmeow add` and `:Sqmeow save` write to `connections.json`.
+Both sources support credential templates such as `{{ env "PGPASSWORD" }}`.
 
-Saved connections use this format: >json
+File format (`connections.json`): >json
   [
     {
       "name": "dev",
@@ -160,27 +147,16 @@ Saved connections use this format: >json
     }
   ]
 <
-Only `name` and `url` are required. `read_only` defaults to false, and
-leaving out `ssh` means a direct connection. Set `core.path` to move saved
-connections together with the plugin's other files.
-
-`:Sqmeow add` and `:Sqmeow save` write to `core.path/connections.json` and
-never touch project TOML. Credential templates such as
-`{{ env "PGPASSWORD" }}` work in saved URLs too.
+Only `name` and `url` are required.
 
 ------------------------------------------------------------------------------
                                                                 *sqmeow-project*
 Project connections ~
 
-Project connections live in a `.sqmeow/connections.toml` file inside your
-project, so the whole team shares the same setup through git. Passwords
-stay out of the file through credential templates (see the `.env`
-paragraph below).
-
-Lookup starts at the current window's directory (`:pwd`) and walks upward
-until it finds the file. Only the nearest file counts; parent configs are
-never merged. Lookup follows `:cd`, `:lcd`, and `:tcd` rather than the
-current buffer's location. The file is reread every time sources load: >toml
+sqmeow searches upward from `:pwd` (`:cd`, `:lcd`, `:tcd`) and uses the
+first `.sqmeow/connections.toml` it finds. Each `[section]` takes either
+`url` or `type` plus dialect fields. Quote names with dots, such as
+`["app.dev"]`. >toml
   [dev_db]
   type = "postgres"
   host = "localhost"
@@ -194,98 +170,56 @@ current buffer's location. The file is reread every time sources load: >toml
   type = "sqlite"
   path = ".sqmeow/test.db"
 <
-Each `[section]` names one connection. Quote names that contain dots, as in
-`["app.dev"]`. Describe each connection with either a complete `url` or a
-`type` plus dialect fields, never both mixed in one entry. Known types:
-  postgres, mysql, mssql, sqlite, duckdb, redis, mongodb, scylla,
-  surrealdb, clickhouse, oracle.
+Known types: `postgres`, `mysql`, `mssql`, `sqlite`, `duckdb`, `redis`,
+`mongodb`, `scylla`, `surrealdb`, `clickhouse`, `oracle`.
 
-URL entries need no `type`, and `read_only` with `ssh` work there too: >toml
-  [dev_url]
-  url = "{{ env 'DATABASE_URL' }}"
-  read_only = true
-<
-Secrets stay out of the TOML through a `.env` file placed next to `.sqmeow/`,
-which the engine reads when connecting. Variables from your real
-environment win over the file, and a missing file is simply ignored.
-These values are scoped to that one connection: they never leak into the
-Neovim process and never come back to the editor. Single, double, and
-backtick quotes all work inside `env`. After changing `.env`, reconnect so
-the engine picks it up, and keep the file out of version control. Remember
-that `.env` is plain text, not an encrypted vault.
-
-Fields available per dialect:
-  host, database, user, password   Strings; host defaults to localhost.
-  port                             A number from 1 to 65535; leaving it out uses the driver default.
-  read_only                        True blocks writes; defaults to false.
-  ssh                              Host to tunnel through, e.g. `user@bastion`.
-  options                          Extra URL query string, where the dialect supports it.
-  tls                              Secure transport for Redis, SurrealDB, ClickHouse, Oracle.
-  srv                              MongoDB SRV mode; leave out `port` when true.
+Fields:
+  host, database, user, password   Strings (`host` defaults to localhost).
+  port                             1..65535 (driver default if omitted).
+  read_only                        Boolean; blocks writes (default false).
+  ssh                              Tunnel host (`user@bastion` or alias).
+  options                          Extra URL query parameters.
+  tls                              TLS for Redis, SurrealDB, ClickHouse, Oracle.
+  srv                              MongoDB SRV mode (omit `port` when true).
   namespace                        SurrealDB namespace.
-  path                             Database file; required for SQLite and DuckDB.
+  path                             File path for SQLite/DuckDB (`:memory:` allowed).
 
-A relative `path` resolves from the directory that contains `.sqmeow`, so it
-works no matter which subdirectory Neovim is in. `path = ":memory:"` gives
-you an empty database that disappears when the connection closes; use a
-file path whenever the data should survive.
-
-A missing file is fine and simply ignored. But invalid TOML, unknown
-fields, or wrong value types reject the whole file, and the error names
-its path, while other sources keep loading normally. Note that reading the
-TOML may start the engine, so keep the engine build matching. Project
-files accept `env` and `file` templates but not `exec`. When an open
-connection shares its name with a project entry yet differs in URL,
-read-only, or SSH settings, disconnect it first, then connect the project
-definition. Edit these connections directly in the TOML file.
+Relative `path` values resolve from the directory containing `.sqmeow/`.
+Put secrets in a `.env` file beside `.sqmeow/` or in the environment.
+Environment variables take precedence. Keep `.env` out of Git and
+reconnect after editing it. Project TOML supports `env` and `file`
+templates. It rejects `exec` templates and skips the whole file if the
+TOML is invalid.
 
 ------------------------------------------------------------------------------
                                                             *sqmeow-credentials*
 Credentials and SSH ~
 
-Connection URLs may contain templates, which the engine fills in when
-connecting, so secrets never sit in plain text: >text
-  {{ env "PGPASSWORD" }}          Read an environment variable.
-  {{ file "~/.secrets/database" }} Read a UTF-8 file; trailing whitespace is trimmed.
-  {{ exec "pass show db/dev" }}    Run a shell command; trailing whitespace is trimmed.
+The engine expands templates once per connection, without URL encoding.
+Expanded values stay in the engine. >text
+  {{ env "PGPASSWORD" }}           Environment variable (or .env for project)
+  {{ file "~/.secrets/database" }} UTF-8 file (trailing whitespace trimmed)
+  {{ exec "pass show db/dev" }}    Shell command (30s timeout, trimmed)
 <
-Shell commands time out after 30 seconds. Templates expand exactly once,
-and values are inserted literally without URL-encoding, so percent-encode
-them yourself when needed. They read the engine process's environment, so
-restart the engine after changing environment variables inside Neovim.
-Expanded URLs are never sent back to the editor. `redact_urls` hides
-passwords in displayed URLs, but it does not encrypt saved definitions.
+Restart the engine after changing Neovim's environment. `redact_urls` masks
+passwords in displayed URLs only.
 
-When a database is reachable only through another machine, set
-`ssh = "user@bastion"` or a Host alias from your `~/.ssh/config`, and the
-connection is tunneled through it using your existing SSH config, keys,
-and agent. A custom SSH port goes after a colon, as in `user@bastion:2222`.
-The database host is resolved from the SSH server's point of view, so
-`localhost` there means the remote machine itself.
+For SSH tunnels, set `ssh = "user@bastion"`, `user@bastion:2222`, or an
+`~/.ssh/config` Host alias. SSH uses your local config, keys, and agent.
+The bastion resolves the database hostname.
 
 ------------------------------------------------------------------------------
                                                                  *sqmeow-active*
-Which database a query runs on ~
+Target connection ~
 
-With several databases open, each query needs to know which one to run
-on. `:Sqmeow use` marks one open connection as active, and any scratchpad
-without its own pin runs against it. To pin one buffer to a specific
-database regardless of the active one, run `:Sqmeow bind dev`; this stores
-the name in `b:sqmeow_connection`. Plain `:Sqmeow bind` shows the pin and
-`:Sqmeow bind none` removes it.
-
-A pinned buffer insists on its named connection being open and reports an
-error otherwise; it never quietly runs somewhere else. An unpinned buffer
-follows the active connection and fails with a reminder when none is set.
-From Lua, resolve the same logic with |sqmeow.api.connection.target()|.
+`:Sqmeow use [name]` sets the active connection for unbound scratchpads.
+`:Sqmeow bind [name|none]` pins the current buffer (`b:sqmeow_connection`).
+Queries in a pinned buffer fail if its connection is closed.
+See |sqmeow.api.connection.target()|.
 
 *SqmeowConnectionChanged*
-A |User| autocommand fires when a buffer's pin or the active connection
-changes, so other plugins can follow along. `data.buf` is the buffer, or
-nil when the active connection changed. `data.connection` is the name, or
-nil when it was removed. `data.dialect` is set when that connection is
-open. The event omits the URL to avoid exposing credentials through its
-payload. >lua
+Fires as a `User` autocommand when the active connection or a buffer pin
+changes (`data.buf`, `data.connection`, `data.dialect`; URL omitted): >lua
   vim.api.nvim_create_autocmd('User', {
     pattern = 'SqmeowConnectionChanged',
     callback = function(event)
@@ -298,245 +232,108 @@ payload. >lua
                                                                 *sqmeow-queries*
 Query and result workflow ~
 
-Three ways to run code, from narrowest to widest. `:Sqmeow statement`
-runs the single statement under the cursor, `:Sqmeow execute` runs the
-whole buffer, and `:'<,'>Sqmeow execute` runs only the selected lines. The
-matching scratchpad mappings are listed under |sqmeow-keymaps|. When one
-script returns several results, `]r` and `[r` flip between them.
+Execution:
+  `:Sqmeow statement` (`<CR>`), `:Sqmeow execute` (`<leader>E`), or visual
+  `<CR>` run statements. `]r` / `[r` switch results in multi-statement runs.
+  `query.max_rows` caps retained rows (`truncated`), `ui.result.page_size`
+  sets page size, and `query.timeout_ms` sets a deadline. Use `<C-c>` or
+  `:Sqmeow cancel` to request cancellation. Already-sent writes to MySQL,
+  PostgreSQL, Oracle, or SurrealDB still finish. ScyllaDB and MongoDB stop
+  between writes.
 
-Three limits shape every run. `query.max_rows` caps how many rows are kept
-per result, with 0 meaning keep everything; results that hit the cap are
-marked truncated. `ui.result.page_size` sets how many of those kept rows
-one page shows; raising it never fetches rows past the cap. And
-`query.timeout_ms` cancels work that runs too long, with 0 turning the
-deadline off. You can always stop things by hand with <C-c> or
-`:Sqmeow cancel`.
-Stopping is a request, not a guarantee: a write already sent to
-MySQL/PostgreSQL, or work already sent to Oracle/SurrealDB, runs to its
-real outcome, so cancellation may report back late. Scylla/Cassandra and
-standalone MongoDB stop between writes and tell you which ones finished.
-When in doubt, check the data before retrying. Oracle atomic edits refuse
-DDL, transaction controls, and PL/SQL blocks.
-
-Parameterized scratchpads ~
-Instead of editing values into the query text, write named placeholders
-like `:user_id` and answer a prompt each time you run. SQL/CQL adapters
-and SurrealDB support this. The statement, selection, and buffer actions
-each prompt once per distinct name, and cancelling any prompt leaves the
-current result and staged edits untouched. Names are case-sensitive and
-hold ASCII letters, digits, and underscores, starting with a letter or
-underscore.
-
-Most of the time you declare nothing: integers, finite decimals, and
-true/false bind as native numbers and booleans, while anything else binds
-as text. To force text, wrap the input as a JSON string such as `"42"`.
-When a parameter needs a fixed type or default, declare it in a header
-comment: >sql
-  -- @param user_id int = 42
-  -- @param status text = active
-  SELECT * FROM users WHERE id = :user_id AND status = :status;
+Parameters:
+  Named placeholders like `:user_id` prompt once per run across SQL, CQL,
+  and SurrealDB (`PG` array subscripts need `items[(:index)]`). Integers,
+  finite floats, and booleans bind natively; quote `"42"` for text. Declare
+  fixed types (`text`, `int`, `float`, `bool`) or defaults in headers: >sql
+    -- @param user_id int = 42
+    -- @param status text = active
+    SELECT * FROM users WHERE id = :user_id AND status = :status;
 <
-The four types are `text`, `int` (signed 64-bit), `float` (finite), and
-`bool` (`true`/`false`). Typing `NULL` binds a null of the declared type,
-while empty text stays an empty string; for the literal word NULL as text,
-enter the JSON string `"NULL"`. Values travel through the driver as bound
-parameters, never pasted into the SQL. Placeholders cannot stand in for
-table or column names, and they cannot mix with native positional
-placeholders. Strings, quoted identifiers, comments, and PostgreSQL casts
-are left alone. Inside PostgreSQL array subscripts, wrap the input in
-parentheses as `items[(:index)]`, because a bare colon reads as a slice.
-Selection and range runs read their declarations from the source buffer's
-header.
+  `NULL` binds typed null (`"NULL"` for literal text). Do not put secrets in
+  defaults.
+  - MongoDB binds JSON scalar strings (`{"name":":name"}` or `{"$literal":":v"}`).
+  - Redis binds unquoted arguments (`HSET user:1 name :name`; no NULL type).
 
-From Lua you can answer prompts in code with raw input strings: >lua
-  require('sqmeow.api.query').execute(sql, { parameters = { user_id = '42' } })
-<
-An empty parameter map falls back to declared defaults, while missing
-required values fail before anything runs. Refreshing a live result reuses
-the values already in memory. Supplied values are not written to history,
-though returned rows and edit-source metadata (including Redis keys) may be
-archived. After a restart or result eviction, rerun from the scratchpad and
-enter values again. Never put secrets in defaults; they are part of the
-SQL text. A bare NULL binds a text null, so declare the type when the SQL
-context needs a numeric or boolean null. Driver-specific value limits still
-apply. Oracle treats empty strings as NULL, following its own semantics.
-Oracle bound EXPLAIN and stored-program definitions are not supported yet;
-plain bound SQL and anonymous PL/SQL blocks bind natively.
+Filtering, sorting, and aggregation:
+  These commands use Polars SQL on retained rows and preserve staged edits
+  without rerunning the query:
+    gf   WHERE condition (`age >= 18 AND status = 'active'`)
+    go   ORDER BY list (`age DESC NULLS LAST, id ASC`)
+    gG   GROUP BY / AGGREGATE / HAVING (`COUNT(*) AS n, SUM(x) AS total`)
+    =    Filter by current cell (or HAVING in aggregate view)
+    s/S  Cycle column sort / add to multi-column sort
+    R    Reset filters, aggregation, sort, and hidden columns
+  Quote column names with `"..."` and strings with `'...'`. Cast Redis text
+  for numeric comparisons (`CAST(value AS DOUBLE)`). Aggregate views are
+  read-only until `R` restores the editable snapshot.
 
-MongoDB commands take whole JSON string values rather than raw
-substitution: >json
-  {"find":"users","filter":{"name":":name","age":{"$gte":":age"}}}
-<
-Values bind as BSON scalars. Command, database, collection, and field names
-can never be parameters. Aggregation expression operands need `$literal`,
-for example `{"$project":{"value":{"$literal":":value"}}}`. Executable
-JavaScript and structural stage options cannot be parameters either. Bind
-plain scalars, never fields tucked inside Extended JSON type wrappers.
-Redis/Valkey/Dragonfly take whole unquoted arguments: >
-  HSET user:1 name :name
-<
-One supplied value always stays one Redis argument, even with spaces or
-newlines inside. A quoted `':name'` stays literal text. Redis has no NULL
-argument, so use empty text instead. Redis script bodies and subcommands
-cannot be bound parameters. Neither adapter rewrites your query source.
+Inline editing:
+  Stage edits in the grid, review them with `gs` or `<C-s>`, then press
+  `<C-s>` in the review buffer to apply them. Use `i`/`<CR>` to edit a
+  cell, `X` to set NULL, `g=` to enter a SQL expression, `o` to add a row,
+  `D` to duplicate a row, and `dd` or Visual `d` to delete. Use `u` to
+  undo or `U` to discard all edits. Editing requires table-backed columns
+  and a full primary or unique key. Inserts require a single-table result.
 
-Filtering and sorting ~
-Filtering happens inside the plugin, not in the database. Press `gf` for a
-WHERE bar and `go` for an ORDER BY bar above the grid. Type only the
-expression, without the clause keyword, and press <CR> to apply it. For
-shortcuts, `=` filters by the cell under the cursor, `s` cycles the
-column's sort order, and `S` adds the column to a multi-column sort.
-Every adapter shares the same Polars SQL dialect over the kept rows, so
-this works for MongoDB and other NoSQL results, for disconnected
-connections, and for restored history alike. The database query never
-reruns, and staged edits survive filtering. Filtering sees every kept page
-but cannot bring back rows the query itself left out or `max_rows` cut.
-`R` clears filters, aggregation, sorting, and hidden columns, bringing back
-the original snapshot. Rerun the query for fresh data; refreshing after
-applying edits re-applies your local view on top of the new result.
+Schema and routine editing (drawer):
+  `e` on a table opens generated `ALTER` placeholders in a bound scratch
+  buffer. `e` on a function or procedure (Postgres, MySQL/MariaDB, SQL
+  Server, Oracle, ClickHouse, SurrealDB) opens its stored DDL; `K` views it
+  read-only.
 
-The bar already prints the keywords, so type only the expressions: >
-  WHERE     age >= 18 AND status = 'active'
-  ORDER BY  age DESC NULLS LAST, id ASC
-<
-The dialect covers `AND`/`OR`/`NOT`, `IS NULL`, `LIKE`/`ILIKE`, `IN`, and
-`BETWEEN`. Quote column names with double quotes and string values with
-single quotes. Names are case-sensitive and must match the result; the
-completion menu lists them. Repeated column names are numbered as `name`,
-`name_2`, and so on. Full queries and subqueries are rejected; invalid
-input simply keeps the previous view. `s` and `S` sort nulls last, while
-ORDER BY expressions may say NULLS FIRST or NULLS LAST explicitly. Integers
-and booleans are typed. Strings that look numeric still compare as strings,
-so CAST Redis values for numeric work: CAST(value AS DOUBLE). Exact
-decimals, temporal values, and nested JSON stay as text.
+Exporting:
+  `x` (or visual `x`) opens the export dialog for CSV, JSON, or SQL over
+  kept rows, or run `:Sqmeow export [format] [path|clipboard]`.
 
-Snapshot aggregation ~
-Press `gG` for GROUP BY in the same bar. List plain column names in GROUP
-BY and built-in aggregates with explicit aliases in AGGREGATE: >
-  WHERE     active = 1
-  ORDER BY  total DESC
-  GROUP BY  country
-  AGGREGATE COUNT(*) AS users, SUM(amount) AS total
-  HAVING    users >= 10
-<
-Everything runs locally through Polars over the snapshot you already
-queried, including kept or restored history after a disconnect. The
-database query never reruns. GROUP BY accepts native Bool, Int, and Text
-keys, and several keys at once. COUNT(*) counts rows while COUNT(column)
-skips NULLs. SUM and AVG need native numeric columns; MIN and MAX accept
-native numeric or text columns. An empty GROUP BY folds everything into one
-global aggregate row. NULL keys form a single group, and an all-NULL
-SUM/AVG/MIN/MAX yields NULL. Integer sums are overflow-checked and AVG
-returns Float64. Mixed or special Object values and NaN/infinity are
-rejected. WHERE filters before grouping; HAVING filters on the output
-names after aggregation. Pressing `=` on an aggregate cell adds a HAVING
-condition rather than touching the source WHERE. Groups keep their
-first-seen order unless ORDER BY or grid sorting says otherwise. Aggregate
-outputs get their own schema with paging, details, and export, but they are
-read-only. Settle or discard staged edits before aggregating. A truncated
-result aggregates only its kept rows. `R` brings back the original editable
-snapshot. From Lua, call `require('sqmeow.api.view').aggregate({...})` with
-the `group_by`, `aggregates`, `having`, `where`, and `order_by` strings.
-Explicit casts can unlock numeric and temporal comparisons, though floats
-may lose precision. Nested JSON fields are never flattened.
-
-Editing ~
-Edits are staged first and applied later, a little like git. Press `i` or
-<CR> to stage a cell edit, `X` to stage NULL, and `dd` to stage deleting
-the row. `u` undoes the last staged change; `U` discards every staged
-change. `gs` or <C-s> opens a review of what will run; pressing <C-s> in
-that review applies the changes to the database. Editing SQL results needs
-direct table-column mappings plus the complete primary or unique key in the
-result. Joined rows update each of their tables, while inserting rows works
-only for single-table results. Read-only connections refuse edits, and
-transaction guarantees depend on the database adapter.
-
-Exporting ~
-Press `x` for the export dialog, or select rows first and press visual `x`
-to export just those. Formats are CSV, JSON, and SQL where the dialect
-supports them. Exports use the kept result rows, never a fresh database
-query, so a truncated result cannot export rows that were never fetched.
-For a one-shot export without the dialog: >vim
-  Sqmeow export csv /tmp/result.csv
-  Sqmeow export json clipboard
-<
-Dialect differences ~
-Redis expects one command per line. MongoDB expects Extended JSON commands.
-ScyllaDB/Cassandra speak CQL and SurrealDB speaks SurrealQL. SQL Server
-accepts standalone GO batch separators, but not GO repetition counts or
-sqlcmd directives. `query.confirm_destructive` asks before destructive
-statements; for guarantees the server itself must enforce, connect with a
-read-only database account.
+Dialects:
+  Redis uses one command per line; MongoDB uses Extended JSON; ScyllaDB/
+  Cassandra use CQL; SurrealDB uses SurrealQL; SQL Server supports standalone
+  `GO` separators. `query.confirm_destructive` prompts before unguarded writes.
 
 ------------------------------------------------------------------------------
                                                                 *sqmeow-history*
-The query log ~
+Query log and paths ~
 
-Every run is remembered in a query log. `:Sqmeow log` lists past runs and
-reopens any result without executing its query again.
-In the drawer, past runs appear under the `history` section. Press `p` (or
-`<CR>`) on a recorded query to reopen its retained results, or `P` to open
-the statement in an editor without executing it.
-`query.history_size` caps how many runs the engine keeps in memory.
-With `persist_history = true`, results are also archived to disk, so they
-survive eviction and even a restart. `query.history_limit` caps how many
-entries the log shows. `:Sqmeow log clear` deletes the saved log and its
-archived results.
+`:Sqmeow log` (or the drawer `history` section) reopens retained or archived
+results (`p`/`<CR>`) or loads the query text into an editor (`P`).
+`query.history_size` limits in-memory results; `persist_history = true`
+archives rows to disk; `:Sqmeow log clear` deletes history.
 
-These files live under `core.path`, which defaults to
-`stdpath('data') .. '/sqmeow'`:
-  bin/                 The installed engine binary.
-  connections.json     Your saved connection definitions.
-  scratch/             Scratchpad files; save them with `:write` like normal buffers.
-  history/log.jsonl    Query log metadata.
-  history/results/    Archived result data.
-  session.json        Open connection names and expanded drawer nodes.
+With `ui.persist_session = true`, Neovim saves open connection names and
+expanded drawer nodes on exit and reconnects them on next drawer open.
 
-With `ui.persist_session = true`, Neovim saves the session on exit and
-reconnects the named connections the next time the drawer opens. Their
-definitions must still exist in the configured sources. This restores
-which connections were open, not live database sessions, temporary tables,
-or in-memory databases. Project TOML stays in `.sqmeow/`; scratchpads and
-history always live under `core.path`.
+Files under `core.path` (default `stdpath('data') .. '/sqmeow'`):
+  bin/                 Engine binary
+  connections.json     Saved connections
+  scratch/             Scratchpad buffers
+  history/log.jsonl    Query log metadata
+  history/results/     Archived result payloads
+  session.json         Saved session state
 
 ------------------------------------------------------------------------------
                                                              *sqmeow-completion*
-Auto-completion ~
+Completion ~
 
-`blink.cmp` or `nvim-cmp` can complete schema, table, view, and column
-names from the active connection as you type. Columns load on demand for
-the relations in the current statement, including multiline SELECT, WHERE,
-JOIN, GROUP BY, and ORDER BY. Double-quoted, backtick, and bracket-quoted
-identifiers all work, and you never need to open a table in the drawer
-first.
+Supports `blink.cmp` and `nvim-cmp` for schemas, tables, views, and columns.
+Run `:TSInstall sql` (via `nvim-treesitter`) for statement-aware column
+completion across `SELECT`, `WHERE`, `JOIN`, `GROUP BY`, and `ORDER BY`.
 
-Query-aware completion needs the `sql` Tree-sitter parser
-(derekstride/tree-sitter-sql); install it with `:TSInstall sql` through
-nvim-treesitter. Without the parser, plain metadata and `table.` column
-completion keep working.
-
-To use with `blink.cmp`: >lua
+`blink.cmp`: >lua
   require('blink.cmp').setup({
     sources = {
       default = { 'lsp', 'path', 'buffer', 'sqmeow' },
       providers = {
-        sqmeow = {
-          name = 'Sqmeow',
-          module = 'sqmeow.completion.blink',
-        },
+        sqmeow = { name = 'Sqmeow', module = 'sqmeow.completion.blink' },
       },
     },
   })
 <
-
-To use with `nvim-cmp`: >lua
-  require('cmp').setup({
-    sources = {
-      { name = 'sqmeow' },
-      -- ...
-    },
-  })
+`nvim-cmp`: >lua
   require('cmp').register_source('sqmeow', require('sqmeow.completion.cmp').new())
+  require('cmp').setup({
+    sources = { { name = 'sqmeow' } },
+  })
 <
 
 ------------------------------------------------------------------------------
@@ -544,41 +341,27 @@ To use with `nvim-cmp`: >lua
 Troubleshooting ~
 
 Engine missing or outdated:
-  Run `:Sqmeow health` to see what is wrong, then `:Sqmeow install` to fix
-  it. On a master checkout, build with `:Sqmeow install cargo` and follow
-  with `:Sqmeow restart`.
-Connection missing from the drawer:
-  Check `:pwd` for the working directory, the nearest project config, and
-  the `sources` order. The first entry wins on duplicate names. List source
-  errors with: >lua
-    local _, errors = require('sqmeow.api.connection').available()
-    vim.print(errors)
+  Run `:Sqmeow health`, then `:Sqmeow install` (`:Sqmeow install cargo` on
+  master) and `:Sqmeow restart`.
+Connection missing in drawer:
+  Check `:pwd` and source load errors via: >lua
+    vim.print(select(2, require('sqmeow.api.connection').available()))
 <
-Query went to the wrong database:
-  Check `:Sqmeow bind` before `:Sqmeow use`. A buffer pin always wins over
-  the active connection.
+Query hits the wrong database:
+  Check `:Sqmeow bind` before `:Sqmeow use`; buffer pins override active.
 Result cannot be edited:
-  The result must carry the table's full primary or unique key plus direct
-  table columns. Computed expressions and read-only connections never edit.
-Completion lacks query context:
-  Install the SQL parser and open the target connection first; see
-  |sqmeow-completion|.
-Need more diagnostics:
-  Set `core.log_level = 'debug'`, restart the engine, reproduce the
-  problem, then run `:Sqmeow messages`. Note that restarting drops all live
-  connections.
-
-------------------------------------------------------------------------------
-                                                            *sqmeow.user_config*
-                              `sqmeow.user_config`
-The configuration the user passed, kept unmerged for `:checkhealth`.
-Type ~
-`(table|nil)`
+  Check that the result has direct table columns and a full primary or
+  unique key, and that the connection allows writes.
+E1513 when switching buffers in drawer or result (Neovim 0.11+):
+  Those windows set `'winfixbuf'`; move to an editing window before `:edit`.
+Debug logs:
+  Set `core.log_level = 'debug'`, `:Sqmeow restart`, reproduce, then run
+  `:Sqmeow messages`.
 
 ------------------------------------------------------------------------------
                                                                 *sqmeow.setup()*
                              `sqmeow.setup`({opts})
-Configure the plugin. Optional; partial tables override only named keys.
+Configure sqmeow.nvim. Optional; partial tables merge into defaults.
 Parameters ~
 {opts} `(table|nil)` See |sqmeow-config|.
 Usage ~
@@ -590,7 +373,7 @@ Usage ~
 ------------------------------------------------------------------------------
                                                               *sqmeow.install()*
                             `sqmeow.install`({opts})
-Install the engine binary. Call it from a build hook, nothing else installs it: >lua
+Install the engine binary. Call this from your plugin manager's build hook: >lua
   {
     '2giosangmitom/sqmeow.nvim',
     dependencies = { 'MunifTanjim/nui.nvim' },
@@ -600,13 +383,13 @@ Install the engine binary. Call it from a build hook, nothing else installs it: 
     opts = {},
   }
 <
-Without a method, downloads a release then falls back to cargo. Methods: `'cargo'`,
+By default, try a release download first, then a Cargo build. Methods: `'cargo'`,
 `'curl'`, `'wget'` and `'powershell'`: >lua
   require('sqmeow').install('cargo')
   require('sqmeow').install('wget')
   require('sqmeow').install({ version = '1.0.2' })
 <
-Blocks until done unless a `callback` is given.
+Blocks until installation finishes unless you pass a `callback`.
 Parameters ~
 {opts} `(string|table|nil)` A method name, or a table of `method`, `version`, `callback` and
  `timeout` in milliseconds.
@@ -624,25 +407,18 @@ Stop the engine. It restarts on the next call that needs it.
 ==============================================================================
 ------------------------------------------------------------------------------
                                                                  *sqmeow-config*
-Configuration defaults and validation.
-
-Pass only changed options to |sqmeow.setup()|. Each setup starts from
-defaults; nested tables merge. Sources: |sqmeow-sources|. Mappings:
-|sqmeow-keymaps|.
-
-`query.max_rows` caps kept rows, `ui.result.page_size` caps shown rows per
-page, `query.timeout_ms` caps run time. Zero rows = all; zero timeout = off.
-`query.history_size` is memory retention, `query.history_limit` is shown log.
-Paths: |sqmeow-history|.
+Pass the settings you want to change to |sqmeow.setup()|. Nested tables
+merge with the defaults. See |sqmeow-sources|, |sqmeow-keymaps|, and
+|sqmeow-history| for related details.
 
 ------------------------------------------------------------------------------
                                                         *sqmeow.config.defaults*
                             `sqmeow.config.defaults`
-Default configuration. Pass only changed fields to setup. Icons control display glyphs.
+Default configuration table.
 >lua
   sqmeow.config.defaults = {
     core = {
-      -- The directory the plugin keeps its files in.
+      -- Directory for the engine and sqmeow data.
       path = vim.fs.joinpath(vim.fn.stdpath('data'), 'sqmeow'),
       -- One of 'error', 'warn', 'info', 'debug', 'trace'.
       log_level = 'warn',
@@ -660,7 +436,7 @@ Default configuration. Pass only changed fields to setup. Icons control display 
         max_column_width = 48,
         -- Show type and key icons in column headers.
         column_icons = true,
-        -- What SQL `NULL` shows as. Empty string draws as nothing.
+        -- Label for SQL `NULL`. An empty string leaves the cell blank.
         null_text = 'NULL',
         -- Pin the column-name row once it scrolls out of view.
         sticky_header = true,
@@ -669,24 +445,24 @@ Default configuration. Pass only changed fields to setup. Icons control display 
       },
       -- The entity-relationship diagram (`gE` in the drawer).
       erd = {
-        -- Foreign keys followed from the table a diagram opens on.
+        -- Foreign-key hops from the starting table.
         hops = 1,
-        -- Columns a table shows before the rest fold away; key columns always show. 0 shows all.
+        -- Columns shown before folding. Key columns always show; 0 shows all columns.
         max_rows = 12,
-        -- Widest a column name or type is drawn.
+        -- Maximum display width of a column name or type.
         max_column_width = 32,
-        -- Largest schema drawn whole; open a larger one from a table. 0 draws any size.
+        -- Limit for full-schema diagrams. Open larger schemas from a table. 0 disables the limit.
         max_tables = 200,
         -- Start with only key columns shown.
         compact = false,
-        -- Start with only key columns shown for schemas of at least this many tables. 0 never.
+        -- Show only keys at or above this table count. 0 disables the threshold.
         compact_from = 30,
-        -- Start with tables as names only, an overview, for schemas this large. 0 never.
+        -- Show only table names at or above this count. 0 disables the threshold.
         overview_from = 60,
         -- Draw foreign keys outside the child's primary key dashed, as Mermaid does.
         dashed = false,
       },
-      -- The border of every dialog.
+      -- Border style for dialogs.
       border = 'default',
       -- Boolean, or `{ editor = true, result = true, show_connection = true }`.
       winbar = true,
@@ -695,7 +471,7 @@ Default configuration. Pass only changed fields to setup. Icons control display 
     },
 
     query = {
-      -- Maximum kept rows per result. Over-cap results truncate. 0 keeps all.
+      -- Maximum retained rows per result. 0 keeps all rows.
       max_rows = 100000,
       -- Milliseconds before a query is cancelled. 0 disables the timeout.
       timeout_ms = 0,
@@ -703,103 +479,14 @@ Default configuration. Pass only changed fields to setup. Icons control display 
       history_size = 32,
       -- Save the queries you run, and the rows they returned, under `core.path`.
       persist_history = true,
-      -- Queries shown in the log. Prunes oldest past twice this limit.
+      -- Queries shown in the log. Prune the oldest entries beyond twice this limit.
       history_limit = 500,
       -- Ask before a DELETE or UPDATE without WHERE, a DROP, a TRUNCATE, or emptying a database.
       confirm_destructive = true,
     },
 
-    -- Every character the plugin draws that is not text.
-    icons = {
-      -- Drawer node icons.
-      connection = '󰆼',
-      database = '󰆼',
-      schema = '󰙅',
-      table = '󰓫',
-      view = '󰈈',
-      ['materialized view'] = '󰈈',
-      relation = '󰓫',
-      column = '󰠵',
-      scratchpads = '󰉋',
-      scratchpad = '󰈙',
-      query = '󰐊',
-      history = '󰋚',
-      -- Before how long a query took, in the result's winbar. An empty string leaves it out.
-      elapsed = '󱎫',
-
-      -- Beside a connection, saying what state it is in.
-      connected = '●',
-      connecting = '●',
-      error = '●',
-      disconnected = '●',
-      ['function'] = '󰊕',
-      procedure = '󰡱',
-      package = '󰏓',
-      key = '',
-      sequence = '󰎠',
-      role = '󰀄',
-
-      -- Schema section icons.
-      tables = '󰓫',
-      views = '󰈈',
-      functions = '󰊕',
-      procedures = '󰡱',
-      packages = '󰏓',
-      sequences = '󰎠',
-      roles = '󰀄',
-      -- A Redis database's groups, one per type of value, all drawn with the same glyph.
-      keys = '',
-
-      -- Database dialect icons.
-      postgres = '',
-      mysql = '',
-      sqlite = '',
-      duckdb = '󰇥',
-      redis = '',
-      mongodb = '',
-      scylla = '󰆼',
-      surrealdb = '',
-      clickhouse = '',
-      oracle = '',
-      mssql = '',
-
-      -- Tree expansion markers. Leaves have no children.
-      markers = { open = '', closed = '', leaf = ' ' },
-
-      -- What the result grid is drawn with.
-      grid = { vertical = '│', horizontal = '─', cross = '┼', ellipsis = '…' },
-
-      -- Ends of a diagram's foreign keys, crow's foot notation. Each is one column wide.
-      -- `cap_left` and `cap_right` round off a table's name in the overview; '' leaves them out.
-      erd = {
-        one = '┼',
-        zero = '○',
-        many = '<',
-        many_reversed = '>',
-        cap_left = '',
-        cap_right = '',
-      },
-
-      -- Before a result row with staged changes. Each is one column wide.
-      edit = { changed = '~', deleted = '-', added = '+' },
-
-      -- Column type and key icons, in the grid header and the drawer.
-      types = {
-        text = '󰀬',
-        number = '󰎠',
-        boolean = '󰔡',
-        temporal = '󰃭',
-        json = '󰘦',
-        uuid = '󰯮',
-        binary = '󰈔',
-        unknown = '󰠵',
-        primary_key = '󰌆',
-        foreign_key = '󰌋',
-      },
-
-      -- Glyphs for particular type names, overriding the class they would fall in.
-      type_names = {},
-    },
+    -- Icons and drawing characters.
+    icons = { ... }, -- Nerd Font glyphs and grid characters (see lua/sqmeow/config.lua)
 
     -- Merged by action name over the built-in mappings. Set an action to `false` to drop it.
     keymaps = {},
@@ -808,63 +495,14 @@ Default configuration. Pass only changed fields to setup. Icons control display 
     redact_urls = true,
   }
 <
-------------------------------------------------------------------------------
-                                                         *sqmeow.config.current*
-                            `sqmeow.config.current`
-The active configuration. Replaced wholesale by `setup()`.
-
-------------------------------------------------------------------------------
-                                                      *sqmeow.config.validate()*
-                        `sqmeow.config.validate`({opts})
-Validates a user configuration against the defaults.
-Parameters ~
-{opts} `(table)` Configuration as passed to `setup()`.
-Return ~
-`(string[])` # Every problem found, so one call reports them all.
-
-------------------------------------------------------------------------------
-                                                         *sqmeow.config.apply()*
-                         `sqmeow.config.apply`({opts})
-Merges a user configuration over the defaults and makes it current.
-Parameters ~
-{opts} `(table|nil)` Configuration as passed to `setup()`.
-Return ~
-`(table)` config The merged configuration.
-Return ~
-`(string[])` errors Problems found.
-
-------------------------------------------------------------------------------
-                                                           *sqmeow.config.get()*
-                             `sqmeow.config.get`()
-Returns the active configuration.
-Return ~
-`(table)` config
-
-------------------------------------------------------------------------------
-                                                        *sqmeow.config.winbar()*
-                         `sqmeow.config.winbar`({part})
-Returns whether a winbar surface (`'editor'`, `'result'`, or `'show_connection'`) is enabled.
-Parameters ~
-{part} `(string)` One of `'editor'`, `'result'`, or `'show_connection'`.
-Return ~
-`(boolean)`
-
-------------------------------------------------------------------------------
-                                                        *sqmeow.config.border()*
-                            `sqmeow.config.border`()
-Returns the border style dialogs are drawn with.
-Return ~
-`(string|string[])` style
-
 
 ==============================================================================
 ------------------------------------------------------------------------------
                                                                 *sqmeow-keymaps*
-Buffer-local mappings for the drawer, results, row details, relationship browsing, the
-diagram, the filter bar, and the editor.
+Buffer-local mappings per window, plus `<Plug>` actions for custom maps.
 
-Set by window and action. String sets one key, list sets aliases, `false`
-disables: >lua
+Override mappings in `setup()` by window and action (`string`, `string[]`, or
+`false` to disable): >lua
   require('sqmeow').setup({
     keymaps = {
       drawer = { close = { 'q', '<Esc>' } },
@@ -873,35 +511,20 @@ disables: >lua
     },
   })
 <
-Unset keeps defaults. `?` shows the window's resolved mappings;
-`:checkhealth sqmeow` flags unknown action names. Below are defaults;
-<leader> is your `mapleader`.
+Press `?` in a sqmeow window to see its mappings. `:checkhealth sqmeow`
+reports unknown action names. In row details (`K`), use `y` to yank,
+`/` to search, `gd`/`gr` to follow foreign keys, and `q`/`<Esc>` to close.
 
-In results, `K` opens read-only row details with full values, preserved
-newlines, and line wrapping. CRLF is normalized to LF; bare carriage returns
-are preserved, and embedded NUL bytes are shown as `^@` (yanking copies that
-notation). Continuation lines are indented under the value column. Use normal
-navigation, `/` to search, `y` to yank, `gd`/`gr` to follow foreign-key
-relationships, and `q` or `<Esc>` to close the popup.
-
-------------------------------------------------------------------------------
-Class ~
-{sqmeow.Keymap}
-Fields ~
-{action} `(string)` The name the configuration overrides it by.
-{lhs} `(string|string[])` One key, or several that do the same thing.
-{mode} `(string|string[]|nil)` Defaults to normal mode.
-{desc} `(string)` Shown by which-key, by `:map`, and in the cheatsheet.
-
-------------------------------------------------------------------------------
-A mapping as it is applied, after the user's overrides.
-Class ~
-{sqmeow.ResolvedKeymap}
-Fields ~
-{action} `(string)`
-{lhs} `(string[])` Empty for an action the user turned off.
-{mode} `(string|string[])`
-{desc} `(string)`
+`<Plug>` mappings:
+  `<Plug>(sqmeow-toggle)`              Toggle drawer and result windows
+  `<Plug>(sqmeow-execute)`             Run current buffer
+  `<Plug>(sqmeow-execute-selection)`   Run selection (normal/visual)
+  `<Plug>(sqmeow-explain)`             Explain statement under cursor
+  `<Plug>(sqmeow-explain-selection)`   Explain selection
+  `<Plug>(sqmeow-result-float)`        Toggle result float
+  `<Plug>(sqmeow-cancel)`              Cancel running query
+  `<Plug>(sqmeow-add-connection)`      Add connection
+  `<Plug>(sqmeow-scratch)`             Create scratchpad
 
 ------------------------------------------------------------------------------
                                                         *sqmeow.keymap.defaults*
@@ -1019,62 +642,18 @@ editor
 Type ~
 `(table<string, sqmeow.Keymap[]>)`
 
-------------------------------------------------------------------------------
-                                                            *sqmeow.keymap.plug*
-                              `sqmeow.keymap.plug`
-Additional actions available for custom mappings.
-Type ~
-`(table<string, { desc: string, run: fun() }>)`
-
-------------------------------------------------------------------------------
-                                                       *sqmeow.keymap.resolve()*
-                       `sqmeow.keymap.resolve`({surface})
-The mappings for one surface, after the user's overrides.
-Parameters ~
-{surface} `(string)` A key in `M.defaults`, such as `result` or `detail`.
-Return ~
-`(sqmeow.ResolvedKeymap[])` # In presentation order.
-
-------------------------------------------------------------------------------
-                                                           *sqmeow.keymap.lhs()*
-                    `sqmeow.keymap.lhs`({surface}, {action})
-The first key an action is mapped to on a surface, or nil when it is unmapped.
-Parameters ~
-{surface} `(string)`
-{action} `(string)`
-Return ~
-`(string|nil)`
-
-------------------------------------------------------------------------------
-                                                      *sqmeow.keymap.problems()*
-                           `sqmeow.keymap.problems`()
-Overrides that name an action the surface does not have.
-Return ~
-`(string[])`
-
-------------------------------------------------------------------------------
-                                                         *sqmeow.keymap.apply()*
-               `sqmeow.keymap.apply`({surface}, {buf}, {actions})
-Bind a surface's mappings in one buffer.
-Parameters ~
-{surface} `(string)`
-{buf} `(integer)`
-{actions} `(table<string, fun()>)` Action name to what it does.
-
-------------------------------------------------------------------------------
-                                                       *sqmeow.keymap.summary()*
-                           `sqmeow.keymap.summary`()
-Every surface's mappings, as lines, for the help file.
-Return ~
-`(string[])`
-
-------------------------------------------------------------------------------
-                                                 *sqmeow.keymap.register_plug()*
-                        `sqmeow.keymap.register_plug`()
-Define the `<Plug>` mappings.
-
 
 ==============================================================================
+------------------------------------------------------------------------------
+                                                                    *sqmeow-api*
+Lua API ~
+
+Require each API module directly:
+  `require('sqmeow.api.connection')`
+  `require('sqmeow.api.query')`
+  `require('sqmeow.api.view')`
+  `require('sqmeow.api.export')`
+
 ------------------------------------------------------------------------------
                                                *sqmeow.api.connection.connect()*
                  `sqmeow.api.connection.connect`({url}, {opts})
@@ -1096,9 +675,8 @@ Usage ~
                                          *sqmeow.api.connection.connect_named()*
                  `sqmeow.api.connection.connect_named`({name})
 Open a named source entry with its read-only and SSH settings.
-Reuses an open connection only when its definition matches.
-Disconnect first when definitions changed.
-Returned id may still be connecting; it never proves login worked.
+Reuse an open connection if its definition matches. If the definition
+changed, disconnect first. The returned id may belong to a pending login.
 Parameters ~
 {name} `(string)` The name the source gave it.
 Return ~
@@ -1110,10 +688,9 @@ Return ~
                                              *sqmeow.api.connection.available()*
                       `sqmeow.api.connection.available`()
 Read configured sources without connecting.
-Returns entries in source order, dupes removed. Problems lists failures and
-conflicts; usable entries stay. New problems are also shown as a warning.
-Project parsing may start the engine.
-Templates resolve only on connect.
+Return usable entries in source order, once per name. The problems list
+includes load failures and name conflicts. New problems trigger a warning.
+Reading project entries may start the engine. Templates resolve on connect.
 Return ~
 `(sqmeow.ConnectionSpec[])` connections
 Return ~
@@ -1122,8 +699,8 @@ Return ~
 ------------------------------------------------------------------------------
                                                   *sqmeow.api.connection.save()*
               `sqmeow.api.connection.save`({name}, {url}, {opts})
-Persist a connection to the file source. Replaces same-named file entries.
-Never opens a connection or writes to project sources. Templates stay raw.
+Save to the file source, replacing any file entry with the same name.
+This keeps templates intact and does not open a connection.
 Parameters ~
 {name} `(string)`
 {url} `(string)`
@@ -1136,7 +713,7 @@ Return ~
                                                   *sqmeow.api.connection.edit()*
                 `sqmeow.api.connection.edit`({name}, {changes})
 Update a file-source connection and rename its open copy.
-URL, read-only, and tunnel apply after reconnect.
+Reconnect to apply URL, read-only, or tunnel changes.
 Project entries cannot be edited here.
 Parameters ~
 {name} `(string)` The name it is saved under now.
@@ -1162,8 +739,7 @@ Return ~
 ------------------------------------------------------------------------------
                                                 *sqmeow.api.connection.remove()*
                      `sqmeow.api.connection.remove`({name})
-Delete a connection: close it when open, forget its saved entry.
-Non-file entries only close; their definitions stay.
+Close an open connection and delete its saved entry if it is in the file source.
 Parameters ~
 {name} `(string)` The name it is saved or open under.
 Return ~
@@ -1189,9 +765,9 @@ Return ~
 ------------------------------------------------------------------------------
                                                 *sqmeow.api.connection.target()*
                      `sqmeow.api.connection.target`({buf})
-Resolve a buffer's target: named binding first, then active connection.
-Missing bound connection is an error, never a fallback. Reads editor state
-only; never opens a connection or waits.
+Resolve a buffer's target from editor state without connecting or waiting.
+Use the active connection for an unbound buffer. A missing bound connection
+returns an error.
 Parameters ~
 {buf} `(integer|nil)` Defaults to the current buffer.
 Return ~
@@ -1209,8 +785,8 @@ Return ~
 ------------------------------------------------------------------------------
                                              *sqmeow.api.connection.databases()*
             `sqmeow.api.connection.databases`({conn_id}, {callback})
-Databases of a cluster connection. Uses cached schema nodes when present,
-else asks the engine.
+List a cluster's databases. Use cached schema nodes if available, or ask
+the engine.
 Parameters ~
 {conn_id} `(integer)`
 {callback} `(fun(databases: string[]|nil, error: string|nil))`
@@ -1220,15 +796,15 @@ Parameters ~
 ------------------------------------------------------------------------------
                                                     *sqmeow.api.query.execute()*
                    `sqmeow.api.query.execute`({sql}, {opts})
-Run statements and open the result window. Done arrives via events.
-`opts.conn_id` wins; else resolves `opts.source_buf` (or current buffer)
-with |sqmeow.api.connection.target()|. Staged edits or destructive SQL can
-pause submission for a prompt.
+Run statements and open the result window. The engine reports completion
+by event. If you omit `opts.conn_id`, resolve `opts.source_buf` (or the
+current buffer) with |sqmeow.api.connection.target()|. Staged edits or
+destructive SQL can prompt before submission.
 Parameters ~
 {sql} `(string)` One or more statements in the connection's dialect.
 {opts} `(table|nil)` `conn_id` picks a connection; `source_buf` picks the
 buffer for binding lookup; `line` picks a statement by zero-based line.
-`where`/`order_by` wrap one query; `history = false` skips log+archive;
+`where`/`order_by` wrap one query; `history = false` skips logging and archiving;
 `confirmed = true` skips the destructive prompt; `parameters` maps names to
 raw input strings, skipping prompts.
 Return ~
@@ -1248,7 +824,7 @@ Return ~
 ------------------------------------------------------------------------------
                                           *sqmeow.api.query.execute_statement()*
                      `sqmeow.api.query.execute_statement`()
-Run the statement the cursor is in.
+Run the statement under the cursor.
 Return ~
 `(integer|nil)` call_id
 Return ~
@@ -1279,7 +855,8 @@ Return ~
                                                      *sqmeow.api.query.cancel()*
                           `sqmeow.api.query.cancel`()
 Cancel the edit apply, latest pending plan, or current query.
-Async: true means asked, not that the DB stopped or rolled back SQL.
+Returns true once cancellation is requested. The database may finish
+work that it has already received.
 Return ~
 `(boolean)` stopped Whether the engine accepted cancellation.
 
@@ -1316,24 +893,17 @@ Show the previous statement's result from a multi-statement run.
 ------------------------------------------------------------------------------
                                                     *sqmeow.api.query.explain()*
                    `sqmeow.api.query.explain`({sql}, {opts})
-Open the selected statement's estimated plan without replacing the results
-or adding to query history. Use `analyze = true` to request runtime statistics
-where available. Analysis can execute the statement, including writes.
-`:Sqmeow explain [--analyze] [sql]` also accepts a line range or uses the cursor.
+Open the estimated or analyzed execution plan for a statement without
+replacing results or writing to history.
 
-Plans are available on PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite,
-DuckDB, SQL Server, Oracle, ClickHouse, MongoDB and SurrealDB. Redis Search
-supports the predicate of `FT.SEARCH` and `FT.AGGREGATE` (without `PARAMS`).
-The viewer displays an operator tree or the backend's native text or XML.
-Plain Redis commands and CQL have no estimated plan API. SQL Server, Oracle,
-SQLite, ClickHouse, and Redis Search provide estimated plans only.
-MySQL/MariaDB estimates and SQL Server Showplan use a separate session;
-session-local tables and uncommitted changes are not visible. A MySQL
-server may reject a DML estimate in the read-only planning session.
+Set `analyze = true` for runtime statistics (may execute writes). Supported
+on PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite, DuckDB, SQL Server,
+Oracle, ClickHouse, MongoDB, SurrealDB, and Redis Search (`FT.SEARCH` /
+`FT.AGGREGATE` predicates without `PARAMS`). SQL Server, Oracle, SQLite,
+ClickHouse, and Redis Search return estimates only.
 Parameters ~
 {sql} `(string)` Statement or buffer text to explain.
-{opts} `(table|nil)` `conn_id` picks a connection; `source_buf` picks the
-buffer for binding lookup; `line` selects a zero-based line; `analyze` opts in to execution.
+{opts} `(table|nil)` `conn_id`, `source_buf`, `line` (zero-based), `analyze`.
 Return ~
 `(integer|nil)` call_id
 Return ~
@@ -1379,11 +949,10 @@ Return ~
 ------------------------------------------------------------------------------
                                                       *sqmeow.api.view.status()*
                        `sqmeow.api.view.status`({bufnr})
-Current connection, buffer role, and query telemetry for `bufnr`.
-Returns nil outside database buffers. `state` and the row counts describe
-the call whose connection matches the buffer, except in the result grid.
-`staged_changes` counts staged edits across all open results. A column is
-present only in the result grid.
+Return the connection, buffer role, and query details for `bufnr`, or nil
+outside database buffers. The result grid reports the displayed query and
+its current column. Elsewhere, query details come from the matching
+connection. `staged_changes` counts edits across all open results.
 Parameters ~
 {bufnr} `(integer|nil)` Buffer handle; defaults to the current buffer.
 Return ~
@@ -1398,8 +967,8 @@ Usage ~
 ------------------------------------------------------------------------------
                                                       *sqmeow.api.view.column()*
                            `sqmeow.api.view.column`()
-Formatted active column and SQL type when the current buffer is the result
-grid (e.g. `󰠵 user_id (int4)`), or `''` elsewhere.
+Format the current grid column and its SQL type (e.g. `󰠵 user_id (int4)`).
+Return `''` outside the result grid.
 Return ~
 `(string)`
 
@@ -1411,13 +980,14 @@ Show the result in a float, or put it back in its split.
 ------------------------------------------------------------------------------
                                                       *sqmeow.api.view.review()*
                            `sqmeow.api.view.review`()
-Review the statements for staged edits. Apply them with `<C-s>` in the review.
+Review the SQL for staged edits. Press `<C-s>` in the review buffer to apply it.
 
 ------------------------------------------------------------------------------
                                                       *sqmeow.api.view.filter()*
                         `sqmeow.api.view.filter`({view})
-Filter kept rows with Polars SQL WHERE + ORDER BY. Same syntax everywhere,
-incl. disconnected and restored history. No rerun. Empty clears; kept rows only.
+Filter and sort retained rows with Polars SQL WHERE and ORDER BY. This works
+on disconnected and restored results without rerunning the query. Pass
+empty strings to clear these clauses.
 Parameters ~
 {view} `({ where: string|nil, order_by: string|nil })`
 Return ~
@@ -1429,8 +999,9 @@ Usage ~
 ------------------------------------------------------------------------------
                                                    *sqmeow.api.view.aggregate()*
                       `sqmeow.api.view.aggregate`({view})
-Group the snapshot locally with Polars aggregates. Output is read-only,
-exportable. Empty group_by/aggregates/having clears, source stays.
+Aggregate retained rows locally with Polars SQL. You can export the
+read-only result. Clear `group_by`, `aggregates`, and `having` to return
+to the source rows.
 Parameters ~
 {view} `({ group_by: string|nil, aggregates: string|nil, having: string|nil, where: string|nil, order_by: string|nil })`
 Return ~
@@ -1445,8 +1016,8 @@ Usage ~
 ------------------------------------------------------------------------------
                                                         *sqmeow.api.view.view()*
                          `sqmeow.api.view.view`({view})
-Filter/sort current rows in engine memory, no requery.
-Columns are zero-based; filter without column searches all.
+Filter and sort retained rows in memory. Column indices start at zero.
+Omit the filter's column to search all columns.
 Parameters ~
 {view} `({ filters: { column: integer|nil, op: string, value: string|nil }[]|nil, sort: { column: integer, descending: boolean|nil }[]|nil })`
 `op`: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`, `starts_with`, `is_null`, `not_null`.
@@ -1457,14 +1028,10 @@ Usage ~
 ------------------------------------------------------------------------------
                                                           *sqmeow-relationships*
         `sqmeow.api.view.relationships`({conn_id}, {schema}, {relation})
-Browse a table's foreign keys. `gR` on a drawer table or result column.
-Popup shows Belongs to / Referenced by, columns in order, incl. composite
-and self-references. <CR> follows, `K` shows structure, `?` maps.
-Remap under `keymaps.relationships`.
+Browse a table's incoming and outgoing foreign keys (`gR`).
 
-Empty sections show `None`; unsupported adapters and metadata failures
-error. Needs an open connection. Close/disconnect/restart voids pending
-replies. Never fetches rows or infers cardinality.
+Requires an open connection on a supported dialect. The view reads only
+foreign-key metadata and shows `None` for empty sections.
 Parameters ~
 {conn_id} `(integer)`
 {schema} `(string)`
@@ -1483,9 +1050,9 @@ Fields ~
 {indexes} `(table[]|nil)` `name`, `columns`, `unique`, `primary`, `partial`,
 `collations` (per key column, empty when unknown).
 {foreign_keys} `(table[]|nil)` `name`, `columns`, `referenced`, `target`
-(display name), and the referenced table as `target_schema` and
-`target_relation`. Hand-built input may give only `target`: `relation` or
-`schema.relation`.
+(display name), plus the referenced table's `target_schema` and
+`target_relation`. For manually built input, `target` alone can name the
+table as `relation` or `schema.relation`.
 
 ------------------------------------------------------------------------------
 Class ~
@@ -1494,7 +1061,7 @@ Fields ~
 {conn_id} `(integer)`
 {connection} `(string)`
 {dialect} `(string)`
-{schema} `(string)` Schema of the first table: the one read, or `relation`'s.
+{schema} `(string)` Schema of the first table or the requested `relation`.
 {relation} `(string|nil)` Focal table of a neighborhood.
 {hops} `(integer|nil)` Neighborhood depth.
 {tables} `(sqmeow.SchemaTable[])`
@@ -1513,65 +1080,44 @@ Fields ~
 ------------------------------------------------------------------------------
                                                                  *sqmeow-schema*
                   `sqmeow.api.view.schema`({opts}, {callback})
-Read table structures (columns, indexes, foreign keys) from an open
-connection. Without `relation`, reads every table of `schema`; with it,
-that table and every table within `hops` foreign keys in either direction.
-`relation` must be a table of the schema; it matches case-insensitively
-when only one table does. Only collects metadata; render it with
-|sqmeow.api.export.mermaid()|. Not supported for Redis and MongoDB, nor on a
-server connection: read from one of its databases.
+Read table structures (columns, indexes, foreign keys) for a schema or
+table neighborhood (`hops` foreign keys away).
+
+Render the result with |sqmeow.api.export.mermaid()|. Not supported on
+Redis, MongoDB, or unattached server connections.
 Parameters ~
 {opts} `(sqmeow.SchemaOpts|nil)`
-{callback} `(fun(schema: sqmeow.Schema|nil, err: string|nil))` Called once
-the structures arrive, or with the first error.
+{callback} `(fun(schema: sqmeow.Schema|nil, err: string|nil))`
 Return ~
-`(boolean)` started False when nothing was requested; `callback` is not called.
+`(boolean)` started False when nothing was requested.
 Return ~
-`(string|nil)` err Why it did not start.
+`(string|nil)` err Reason the request could not start.
 Usage ~
 >lua
-  local view = require('sqmeow.api.view')
-  local started, err = view.schema({ relation = 'orders', hops = 2 }, function(schema, e)
+  require('sqmeow.api.view').schema({ relation = 'orders', hops = 2 }, function(schema, err)
     if not schema then
-      return vim.notify(e, vim.log.levels.ERROR)
+      return vim.notify(err, vim.log.levels.ERROR)
     end
     require('sqmeow.api.export').mermaid(schema, { path = 'orders.mmd' })
   end)
-  if not started then
-    vim.notify(err, vim.log.levels.ERROR)
-  end
 <
 ------------------------------------------------------------------------------
                                                                 *sqmeow-diagram*
                        `sqmeow.api.view.diagram`({opts})
-Draw an entity-relationship diagram in a new tab: every table of `schema`, or,
-with `relation`, that table and the tables within `hops` foreign keys of it.
+Open an interactive entity-relationship diagram (`gE` in the drawer).
 
-Tables are boxes in columns, each next to the tables it shares a key with,
-on either side, packed to fill the screen. Each foreign key is drawn from the
-referenced column to the referencing one in crow's foot notation, read
-outward from the table: `┼┼` exactly one, `┼○` zero or one, `<○` zero or
-more. Keys to the same column share one line until they split. Read only;
-nothing queries rows. `gE` in the drawer opens it on the node under the
-cursor. In the diagram, `gd`/`gr` follow keys, `<CR>` redraws around a
-table and `<BS>` goes back, `+`/`-` change the hops, `za` shows a table's
-folded columns, and `x` copies it as Mermaid. See |sqmeow-keymaps|.
+Crow's foot notation read outward: `┼┼` one, `┼○` zero or one, `<○` zero
+or more. In the diagram: `gd`/`gr` follow keys, `<CR>` refocuses, `<BS>`
+goes back, `+`/`-` adjust hops, `za` toggles columns, `C` toggles keys only,
+`O` toggles schema overview, and `x` copies Mermaid.
 
-`O` shows an overview: every table of the schema as a one-line name, with
-its foreign keys, to see the whole schema at once. `<CR>` on a table opens
-its neighbourhood with columns, and `<BS>` returns to the overview. Large
-schemas start in the overview (`ui.erd.overview_from`), and from
-`ui.erd.compact_from` tables with key columns only (`C` toggles).
-
-Options live under `ui.erd` in |sqmeow-config|; colours are the
-`SqmeowErd*` highlight groups.
+Options live under `ui.erd` in |sqmeow-config|; highlights use `SqmeowErd*`.
 Parameters ~
-{opts} `(sqmeow.SchemaOpts|nil)` As |sqmeow-schema| takes; `hops`
-defaults to `ui.erd.hops`.
+{opts} `(sqmeow.SchemaOpts|nil)` `hops` defaults to `ui.erd.hops`.
 Return ~
 `(boolean)` started False when nothing was requested.
 Return ~
-`(string|nil)` err Why it did not start.
+`(string|nil)` err Reason the request could not start.
 Usage ~
 >lua
   require('sqmeow.api.view').diagram({ relation = 'orders', hops = 2 })
@@ -1579,10 +1125,7 @@ Usage ~
 ------------------------------------------------------------------------------
                                                         *sqmeow.api.view.open()*
                             `sqmeow.api.view.open`()
-Open the result window.
-On Neovim 0.11+, drawer and result windows use 'winfixbuf': `:edit` and jumps
-that would replace their buffer fail with E1513. Switch to an editing window
-first. Neovim 0.10 keeps the previous, unlocked behavior.
+Open the result window (uses `'winfixbuf'` on Neovim 0.11+).
 
 ------------------------------------------------------------------------------
                                                        *sqmeow.api.view.close()*
@@ -1592,7 +1135,7 @@ Close the result window.
 ------------------------------------------------------------------------------
                                                       *sqmeow.api.view.reopen()*
                       `sqmeow.api.view.reopen`({call_id})
-Put a past result back in the result window.
+Reopen a result from query history.
 Parameters ~
 {call_id} `(integer)` From the query log.
 
@@ -1620,20 +1163,6 @@ Parameters ~
                                                  *sqmeow.api.view.open_drawer()*
                         `sqmeow.api.view.open_drawer`()
 Show the schema drawer.
-On a supported table, `e` opens an unexecuted in-memory scratch buffer bound
-to that connection. Column names and current types prefill separate ALTER
-statements; missing structure is fetched first. Edit the placeholders before
-running them. SQLite uses rename placeholders because it cannot alter types.
-MySQL/MariaDB MODIFY and SurrealDB OVERWRITE replace definitions: review
-attributes not represented by the column metadata before execution.
-On functions and procedures, `e` fetches the complete stored definition into
-a bound scratch buffer without executing it. Overloads are shown together.
-Source retrieval supports PostgreSQL, MySQL/MariaDB, SQL Server, Oracle,
-ClickHouse SQL functions and SurrealDB functions. Missing, encrypted or
-unsupported definitions report an error. Source keeps the database's DDL;
-review CREATE/ALTER syntax and schema qualification before running edits.
-`K` on a function or procedure shows its full definition (signature and body)
-in a read-only popup instead, using the same supported source retrieval.
 Return ~
 `(integer)` win
 
@@ -1657,9 +1186,9 @@ Show everything, or hide all when anything shows.
 ------------------------------------------------------------------------------
                                                     *sqmeow.api.export.export()*
                        `sqmeow.api.export.export`({opts})
-Export kept rows to a file or clipboard, async.
-No `path`/`clipboard`: opens a preview dialog. Uses visible columns and the
-current view unless `all` is true. Never reruns the query.
+Export retained rows to a file or the clipboard asynchronously. If you
+give neither destination, open a preview. Export uses the visible columns
+and current view unless `all` is true. It never reruns the query.
 Parameters ~
 {opts} `(table|nil)` `format`: `csv` (default), `json`, or `sql`; `path`: file
 destination; `clipboard = true`: copy instead. `headers = false` omits CSV
@@ -1671,34 +1200,23 @@ overrides the target, `batch` combines INSERT rows, `create` includes DDL.
                                                    *sqmeow.api.export.mermaid()*
                  `sqmeow.api.export.mermaid`({schema}, {opts})
 Render collected table structures as a Mermaid `erDiagram`.
-Relationship lines run parent to child: the parent end is `||` when every
-foreign key column is NOT NULL, else `|o`; the child end is `|o` when the
-foreign key contains a primary key or full (not partial) unique index that
-compares like the parent key, else `o{`. The line
-is solid (`--`) when the key is part of the child's primary key and dotted
-(`..`) otherwise. Columns carry `PK`, `FK` and single-column `UK` tags.
-Foreign keys to tables outside `schema.tables` are tagged but draw no line.
-Entity names are quoted; attribute names Mermaid cannot read, such as `fk`
-or `line item`, are adjusted and kept distinct within their table.
+
+Lines run parent to child (`||` NOT NULL parent, `|o` nullable/unique, `o{`
+many; `--` inside child PK, `..` outside). Columns carry `PK`, `FK`, and
+single-column `UK` tags.
 Parameters ~
-{schema} `({ tables: sqmeow.SchemaTable[] })` From |sqmeow-schema|,
-or built by hand.
-{opts} `({ path: string|nil, clipboard: boolean|nil }|nil)` `path`: write
-the diagram to this file; `clipboard = true`: copy it to the unnamed
-register and the system clipboard, warning when the clipboard did not take it.
+{schema} `({ tables: sqmeow.SchemaTable[] })` From |sqmeow-schema| or hand-built.
+{opts} `({ path: string|nil, clipboard: boolean|nil }|nil)` Destination options.
 Return ~
 `(string)` mermaid
 Usage ~
 >lua
-  local started, err = require('sqmeow.api.view').schema({ schema = 'public' }, function(schema, e)
+  require('sqmeow.api.view').schema({ schema = 'public' }, function(schema, err)
     if not schema then
-      return vim.notify(e, vim.log.levels.ERROR)
+      return vim.notify(err, vim.log.levels.ERROR)
     end
     require('sqmeow.api.export').mermaid(schema, { path = 'public.mmd' })
   end)
-  if not started then
-    vim.notify(err, vim.log.levels.ERROR)
-  end
 <
 
  vim:tw=78:ts=8:noet:ft=help:norl:

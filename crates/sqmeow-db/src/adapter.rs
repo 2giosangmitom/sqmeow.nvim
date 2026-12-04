@@ -63,10 +63,10 @@ impl Dialect {
         }
     }
 
-    /// Quote one identifier, escaping embedded delimiter characters.
+    /// Quotes an identifier, escaping embedded delimiter characters.
     ///
-    /// This does not split qualified names: quote schema and table separately
-    /// before joining them with a dot. Do not use identifier quoting for values.
+    /// Does not split qualified names: quote schema and table separately before
+    /// joining with a dot. Never use identifier quoting for values.
     pub fn quote_ident(self, name: &str) -> String {
         match self {
             Self::MsSql => format!("[{}]", name.replace(']', "]]")),
@@ -126,12 +126,11 @@ pub trait Adapter: Send + Sync {
         self.dialect().quote_ident(name)
     }
 
-    /// Execute one statement and retain at most `max_rows` rows in its result.
+    /// Executes one statement and retains at most `max_rows` rows.
     ///
-    /// Mark a capped result as truncated rather than treating the cap as failure.
-    /// `cancel` is cooperative: adapters must stop or drain driver work safely
-    /// before the connection can be reused. A cancelled statement need not undo
-    /// side effects already committed by the database.
+    /// Marks capped results as truncated. Cancellation is cooperative:
+    /// adapters must stop or drain driver work before reusing the connection.
+    /// Cancellation cannot roll back committed writes.
     async fn execute(
         &self,
         statement: &str,
@@ -139,7 +138,7 @@ pub trait Adapter: Send + Sync {
         cancel: CancellationToken,
     ) -> Result<ResultSet>;
 
-    /// Explain one statement. Only an explicit `analyze` request may run it.
+    /// Explains one statement; only `analyze = true` may execute it.
     async fn explain(
         &self,
         _statement: &str,
@@ -152,7 +151,7 @@ pub trait Adapter: Send + Sync {
         )))
     }
 
-    /// Execute one statement using native bound values, never SQL interpolation.
+    /// Executes one statement with native bound values, never SQL interpolation.
     async fn execute_bound(
         &self,
         statement: &str,
@@ -169,7 +168,7 @@ pub trait Adapter: Send + Sync {
         }
     }
 
-    /// Execute a bound batch and return its result sets.
+    /// Executes a bound batch and returns its result sets.
     async fn execute_bound_results(
         &self,
         statement: &str,
@@ -213,20 +212,19 @@ pub trait Adapter: Send + Sync {
             .map(|result| vec![result])
     }
 
-    /// Generate statements for staged result edits.
+    /// Generates statements for staged result edits without writing to the DB.
     ///
-    /// Does not write to the database. The default planner validates source/key
-    /// metadata and generates dialect-quoted SQL; non-SQL adapters can override it.
+    /// The default planner validates source/key metadata and emits dialect-quoted
+    /// SQL; non-SQL adapters can override it.
     fn plan(&self, result: &ResultSet, changes: &Changes) -> Result<Vec<String>> {
         crate::edit::sql_plan(self.dialect(), result, changes)
     }
 
     /// Applies planned statements transactionally where the dialect allows.
     ///
-    /// Returns rows produced by statements that return them. Cancellation must
-    /// not interrupt a commit: `Error::Cancelled` means no changes were committed.
-    /// Adapters without transactions report partial application as a driver error
-    /// instead, so callers do not mistake partial writes for a complete rollback.
+    /// Returns any rows produced by the statements. Let commits finish once
+    /// started: `Error::Cancelled` means no changes committed. Adapters without
+    /// transactions report partial writes as a driver error.
     async fn apply(
         &self,
         statements: &[String],
@@ -242,9 +240,10 @@ pub trait Adapter: Send + Sync {
     /// Lists routines in a schema.
     async fn routines(&self, schema: &str) -> Result<Vec<RoutineNode>>;
 
-    /// Full definitions of a named function or procedure, including every overload.
-    /// Names are unquoted catalog identities. An empty list denotes missing source;
-    /// never substitute a fabricated definition. Unsupported retrieval reports an error.
+    /// Returns full definitions of a routine, including every overload.
+    ///
+    /// Names are unquoted catalog identities. An empty list means missing source
+    /// (never fabricate a body); unsupported adapters return an error.
     async fn routine_source(
         &self,
         _schema: &str,
@@ -293,8 +292,8 @@ pub trait Adapter: Send + Sync {
         None
     }
 
-    /// Whether a read-only connection relies only on the engine's lexical
-    /// statement check because the server ignored or lacks a read-only session.
+    /// Whether read-only mode relies solely on the engine's lexical check.
+    /// True when the server ignores or does not support a read-only session.
     fn read_only_unenforced(&self) -> bool {
         false
     }

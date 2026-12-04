@@ -1,8 +1,7 @@
--- Advanced smoke checks: run after 02_create (03_read first is fine).
--- Tolerant of 04_update/05_delete results. Read-only against fixtures except
--- self-cleaning sqmeow_tmp_adv_* objects. Run statement-by-statement with <CR>.
--- SQLite has no stored procedures, functions, variables or loops: CTEs stand in
--- for variables, a recursive CTE for loops, and a TEMP TRIGGER covers triggers.
+-- Run after 02_create. You can also run 03_read, 04_update, or 05_delete first.
+-- Press <CR> to run one statement at a time. Writes use scratch objects
+-- named sqmeow_tmp_adv_*, which the script removes.
+-- Use CTEs for named values, a recursive CTE to generate rows, and a temporary trigger.
 
 -- Aggregation: GROUP BY + HAVING.
 SELECT status, COUNT(*) AS orders, SUM(total_cents) AS revenue_cents,
@@ -73,7 +72,7 @@ WHERE n >= 4 ORDER BY n DESC;
 SELECT id, name FROM sqmeow_customers c WHERE NOT EXISTS
   (SELECT 1 FROM sqmeow_orders o WHERE o.customer_id = c.id) ORDER BY id;
 
--- CTEs as named variables + recursive CTE as the loop equivalent.
+-- Name values in a CTE and generate rows with a recursive CTE.
 WITH vars AS (SELECT 2000 AS min_total, 'paid' AS wanted_status)
 SELECT o.id, o.status, o.total_cents FROM sqmeow_orders o, vars v
 WHERE o.total_cents >= v.min_total AND o.status = v.wanted_status ORDER BY o.id;
@@ -109,8 +108,7 @@ SELECT customer_id, ordered_on, total_cents,
          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_orders
 FROM sqmeow_orders ORDER BY customer_id, ordered_on;
 
--- Join flavors. SQLite has no RIGHT/FULL OUTER JOIN: the UNION queries below
--- are the idiomatic equivalents.
+-- Join examples, including a full outer join built from LEFT JOIN and UNION.
 SELECT c.name, o.status FROM sqmeow_customers c
 JOIN sqmeow_orders o ON o.customer_id = c.id ORDER BY c.id LIMIT 5;
 SELECT c.name, o.id AS order_id FROM sqmeow_customers c

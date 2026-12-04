@@ -124,7 +124,7 @@ impl DuckDbAdapter {
     pub async fn connect(url: &str, read_only: bool) -> Result<Self> {
         let path = database_path(url);
         let connection = tokio::task::spawn_blocking(move || match path {
-            // An in-memory database starts empty, so only a file is opened read-only.
+            // Apply the read-only open flag only to file-backed databases.
             Some(path) if read_only => duckdb::Config::default()
                 .access_mode(duckdb::AccessMode::ReadOnly)
                 .and_then(|config| Connection::open_with_flags(path, config)),
@@ -709,7 +709,7 @@ struct Catalog {
     columns: Vec<(String, Option<KeyKind>)>,
     /// The columns of each unique constraint or index.
     unique: Vec<Vec<String>>,
-    /// Read more than once, as in a self-join, so a column cannot be pinned to one side.
+    /// Read more than once, as in a self-join. A column's source is ambiguous.
     repeated: bool,
 }
 
@@ -803,7 +803,7 @@ fn describe(connection: &Connection, sql: &str) -> Option<Described> {
         {
             return None;
         }
-        // `db.table` parses as a schema, so an attached database is tried when no schema matches.
+        // If `db.table` matches no schema, try `db` as an attached database.
         let catalog = table_catalog(connection, database, schema, name).or_else(|| {
             (database.is_empty() && !schema.is_empty())
                 .then(|| table_catalog(connection, schema, "", name))

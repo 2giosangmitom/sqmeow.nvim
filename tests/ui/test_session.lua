@@ -33,7 +33,7 @@ T['reopens the saved connections, the current one, and the open drawer nodes'] =
   file.add({ name = 'other', url = 'sqlite::memory:' })
   local kept = helpers.connect('sqlite::memory:', { name = 'kept' })
   local other = helpers.connect('sqlite::memory:', { name = 'other' })
-  -- Opened by URL rather than from a source, so it has nothing to be opened again from.
+  -- A direct URL has no saved entry for session restore.
   helpers.connect('sqlite::memory:', { name = 'loose' })
   require('sqmeow.api.connection').use(other)
   drawer.expand(other, {})

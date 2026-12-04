@@ -1,4 +1,4 @@
---- Turning engine events into interface updates.
+--- Dispatch engine events to the UI.
 
 local M = {}
 
@@ -10,8 +10,8 @@ local notify = require('sqmeow.core.utils').notify
 ---@param payload table
 function M.on_connection(payload)
   local state = require('sqmeow.core.state')
-  -- An explicit disconnect forgets the connection before its `closed` event arrives,
-  -- so pending schema reads are failed before the missing-connection check.
+  -- Invalidate pending schema reads before looking up the connection. An
+  -- explicit disconnect may have removed it before `closed` arrives.
   if payload.state == 'error' or payload.state == 'closed' then
     require('sqmeow.core.schema').invalidate(payload.id)
     require('sqmeow.ui.erd').invalidate(payload.id)
@@ -30,9 +30,9 @@ function M.on_connection(payload)
   if payload.state == 'error' or payload.state == 'closed' then
     state.remove_connection(payload.id)
   end
-  -- A lost connection takes the databases opened from it along. One lost database session
-  -- does not prove the server is gone, so its cluster is probed: a dead server reports the
-  -- cluster lost too, which closes the rest. The drawer reloads them on reconnect.
+  -- Close the children of a lost connection. If one child goes away, probe
+  -- its parent to see if the whole cluster is down. The drawer reloads
+  -- children on reconnect.
   if payload.lost then
     local api = require('sqmeow.api.connection')
     local drawer = require('sqmeow.ui.drawer')
@@ -175,7 +175,7 @@ function M.on_nodes(payload)
   end)
 end
 
---- Handle the engine restarting: call ids start over, so nothing held is valid.
+--- Clear state keyed by call id because the new engine reuses those ids.
 function M.on_engine_restart()
   require('sqmeow.ui.drawer').cancel_edits()
   require('sqmeow.ui.structure').close()

@@ -1,5 +1,5 @@
 -- Run after 04_update and before 06_cleanup.
--- Native binding reserves @P<number>; ordinary local/system variables stay native.
+-- sqmeow reserves @P<number> for bindings. Other local and system variables still work.
 -- @param customer_id int = 2
 -- @param min_total int = 1000
 -- @param status text = shipped

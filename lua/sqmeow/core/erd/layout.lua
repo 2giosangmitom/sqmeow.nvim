@@ -1,20 +1,17 @@
---- Place an ERD's tables and route its foreign keys on a character grid. Pure: no editor state.
+--- Lay out tables and foreign-key lines on a character grid without editor state.
 ---
---- A layered drawing, as Graphviz `dot` and ELK draw graphs, tuned to fill the space:
+--- The diagram uses a layered layout like Graphviz `dot` or ELK:
 ---
---- - Columns: tables joined by a key sit in different columns, ideally next to each other.
----   Direction is the crow's feet's to show, so a table may sit either side of one it
----   references, and a hub's tables fill the columns both sides of it. A local search moves
----   tables to keep lines short and every column near the height that makes the drawing about
----   three cells wide per row.
---- - Order: barycenter sweeps keep crossings down.
---- - Rows: each table moves toward the rows its neighbours attach at, so lines run straight,
----   but no column grows past the fullest one.
---- - Lines: orthogonal, bundled by the column they reference: one trunk per bundle in each gap
----   between columns, one row through each column a bundle crosses. Trunks share a gap's
----   column when their spans never meet, as wires do in channel routing.
---- - Groups: each connected group is laid out on its own; groups and tables without keys are
----   packed in columns beside the biggest.
+--- - Columns: put related tables in different columns, ideally adjacent. Crow's feet show
+---   direction, so a hub can have neighbors on both sides. A local search keeps lines short
+---   and aims for a diagram about three cells wide per row.
+--- - Order: use barycenter sweeps to reduce crossings.
+--- - Rows: align each table with its neighbors' attachment points. Keep columns within
+---   the height of the tallest one.
+--- - Lines: route at right angles and bundle by target column. A bundle uses one trunk
+---   per gap and one row per column it crosses. Nonoverlapping trunks can share a lane.
+--- - Groups: lay out connected groups separately. Pack smaller groups and isolated tables
+---   beside the largest group.
 
 local M = {}
 
@@ -340,7 +337,7 @@ local function rank(ids, edges)
     state[id] = 'done'
     table.insert(order, 1, id)
   end
-  -- Start from tables nothing points at, so a chain reads left to right.
+  -- Start at graph sources to lay out chains from left to right.
   local incoming = {}
   for _, edge in ipairs(edges) do
     incoming[edge.child] = true
@@ -367,13 +364,11 @@ local function rank(ids, edges)
   return ranks, dag
 end
 
---- Improve the columns tables sit in. Direction is the crow's feet's to show, not left and
---- right, so a table may sit on either side of one it references: a hub's tables can fill the
---- columns both sides of it, every line one gap long. A local search moves one table at a
---- time to the column that lowers, in rows of drawing, the lines' extra length (each gap a
---- line crosses beyond its first costs a row and its spacing) plus how far columns run past
---- the height that makes the drawing about three cells wide per row, as a terminal is.
---- Tables joined by a key never share a column. Empty columns are closed up.
+--- Move one table at a time to reduce routing distance and fit the terminal.
+--- Each gap beyond the first costs a row plus spacing. Columns also incur a cost
+--- for exceeding the height needed for a roughly 3:1 aspect ratio. A table can
+--- sit on either side of its neighbors, but never in the same column. Remove
+--- empty columns after placement.
 ---@param ids integer[]
 ---@param edges sqmeow.ErdEdge[] Edges within the group, self-references excluded.
 ---@param ranks table<integer, integer> Starting columns; changed in place.
@@ -846,8 +841,7 @@ local function layout_group(ids, graph, boxes, glyphs, dashed)
     end)
   end
 
-  -- Vertical placement: each item wants the rows its neighbours attach at, so edges run
-  -- straight, and gets as near as the order and spacing allow, up or down.
+  -- Align attachment rows as closely as the order and spacing allow.
   local gap = 1
   local height = 0
   for _, list in ipairs(layers) do
@@ -912,7 +906,7 @@ local function layout_group(ids, graph, boxes, glyphs, dashed)
   ---@type table<integer, table<string, sqmeow.ErdTrunk>>
   local trunks_in = {}
   local trunk_of = {}
-  -- Rows some line enters or leaves each gap at; a trunk may only step sideways elsewhere.
+  -- Trunks may shift sideways only on rows without an entry or exit.
   local busy = {}
   for _, segment in ipairs(segments) do
     local ya = segment.left.y + segment.left_row
@@ -951,7 +945,7 @@ local function layout_group(ids, graph, boxes, glyphs, dashed)
     end
     return false
   end
-  --- Middle of the rows a trunk leaves at, to order trunks so fewer cross.
+  --- Mean exit row, used to order trunks and reduce crossings.
   local function leaving(trunk)
     local sum, count = 0, 0
     for row in pairs(trunk.lefts) do

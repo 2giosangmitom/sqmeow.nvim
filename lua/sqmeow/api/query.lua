@@ -1,5 +1,4 @@
--- Standalone API group; require it directly.
--- No re-export through sqmeow.api.
+-- Require this module directly.
 
 local M = {}
 
@@ -23,14 +22,14 @@ local function turn_page(to)
   result.show_page(to(result.offset(), size, call.view_rows or call.rows or 0))
 end
 
---- Run statements and open the result window. Done arrives via events.
---- `opts.conn_id` wins; else resolves `opts.source_buf` (or current buffer)
---- with |sqmeow.api.connection.target()|. Staged edits or destructive SQL can
---- pause submission for a prompt.
+--- Run statements and open the result window. The engine reports completion
+--- by event. If you omit `opts.conn_id`, resolve `opts.source_buf` (or the
+--- current buffer) with |sqmeow.api.connection.target()|. Staged edits or
+--- destructive SQL can prompt before submission.
 ---@param sql string One or more statements in the connection's dialect.
 ---@param opts table|nil `conn_id` picks a connection; `source_buf` picks the
 --- buffer for binding lookup; `line` picks a statement by zero-based line.
---- `where`/`order_by` wrap one query; `history = false` skips log+archive;
+--- `where`/`order_by` wrap one query; `history = false` skips logging and archiving;
 --- `confirmed = true` skips the destructive prompt; `parameters` maps names to
 --- raw input strings, skipping prompts.
 ---@return integer|nil call_id Accepted run id; nil when rejected or waiting input.
@@ -59,9 +58,8 @@ function M.execute(sql, opts)
   if not parameter_source and opts.source_buf and vim.api.nvim_buf_is_valid(opts.source_buf) then
     parameter_source = table.concat(vim.api.nvim_buf_get_lines(opts.source_buf, 0, -1, false), '\n')
   end
-  -- The engine understands dialect tokens; this only avoids an extra RPC for
-  -- the usual unparameterized query. Never rewrite the SQL with input values.
-  -- `::` casts and `://` URLs carry no parameter.
+  -- Skip the parameter RPC for plain queries. `::` casts and `://` URLs
+  -- are not parameters. The engine parses dialect tokens and binds values.
   local probe = sql:gsub('::', ''):gsub('://', '')
   if opts.parameters == nil and (probe:find(':', 1, true) or sql:find('@param', 1, true)) then
     local definitions, err = engine().request('query_parameters', {
@@ -140,7 +138,7 @@ function M.execute(sql, opts)
   local result = require('sqmeow.ui.result')
   result.open()
 
-  -- Rows are saved only for logged queries, and only when the log is saved.
+  -- Archive rows only if this query is logged and history persistence is on.
   local recorded = opts.history ~= false
   local archive = recorded
       and require('sqmeow.config').get().query.persist_history
@@ -185,7 +183,7 @@ function M.execute_buffer()
   return M.execute(table.concat(lines, '\n'), { source_buf = vim.api.nvim_get_current_buf() })
 end
 
---- Run the statement the cursor is in.
+--- Run the statement under the cursor.
 ---@return integer|nil call_id
 ---@return string|nil error See |sqmeow.api.query.execute()|, including deferred prompts.
 function M.execute_statement()
@@ -208,8 +206,8 @@ function M.execute_selection()
   if first[2] == 0 or last[2] == 0 then
     return nil, 'there is no visual selection to run'
   end
-  -- Let Neovim handle rectangles, reversed selections, exclusive endpoints,
-  -- tabs and multibyte characters rather than treating every region as bytes.
+  -- Use Neovim's selection rules for blocks, reversed ranges, exclusive ends,
+  -- tabs, and multibyte characters.
   local lines = vim.fn.getregion(first, last, {
     type = active and mode or vim.fn.visualmode(),
     exclusive = vim.o.selection == 'exclusive',
@@ -232,7 +230,8 @@ function M.execute_range(first, last)
 end
 
 --- Cancel the edit apply, latest pending plan, or current query.
---- Async: true means asked, not that the DB stopped or rolled back SQL.
+--- Returns true once cancellation is requested. The database may finish
+--- work that it has already received.
 ---@return boolean stopped Whether the engine accepted cancellation.
 function M.cancel()
   local state = require('sqmeow.core.state')
@@ -288,23 +287,16 @@ function M.prev_result()
   require('sqmeow.ui.result').actions.prev_result()
 end
 
---- Open the selected statement's estimated plan without replacing the results
---- or adding to query history. Use `analyze = true` to request runtime statistics
---- where available. Analysis can execute the statement, including writes.
---- `:Sqmeow explain [--analyze] [sql]` also accepts a line range or uses the cursor.
+--- Open the estimated or analyzed execution plan for a statement without
+--- replacing results or writing to history.
 ---
---- Plans are available on PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite,
---- DuckDB, SQL Server, Oracle, ClickHouse, MongoDB and SurrealDB. Redis Search
---- supports the predicate of `FT.SEARCH` and `FT.AGGREGATE` (without `PARAMS`).
---- The viewer displays an operator tree or the backend's native text or XML.
---- Plain Redis commands and CQL have no estimated plan API. SQL Server, Oracle,
---- SQLite, ClickHouse, and Redis Search provide estimated plans only.
---- MySQL/MariaDB estimates and SQL Server Showplan use a separate session;
---- session-local tables and uncommitted changes are not visible. A MySQL
---- server may reject a DML estimate in the read-only planning session.
+--- Set `analyze = true` for runtime statistics (may execute writes). Supported
+--- on PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite, DuckDB, SQL Server,
+--- Oracle, ClickHouse, MongoDB, SurrealDB, and Redis Search (`FT.SEARCH` /
+--- `FT.AGGREGATE` predicates without `PARAMS`). SQL Server, Oracle, SQLite,
+--- ClickHouse, and Redis Search return estimates only.
 ---@param sql string Statement or buffer text to explain.
----@param opts table|nil `conn_id` picks a connection; `source_buf` picks the
---- buffer for binding lookup; `line` selects a zero-based line; `analyze` opts in to execution.
+---@param opts table|nil `conn_id`, `source_buf`, `line` (zero-based), `analyze`.
 ---@return integer|nil call_id
 ---@return string|nil error
 function M.explain(sql, opts)

@@ -17,7 +17,7 @@ pub enum Cell {
     Bool(bool),
     Int(i64),
     Float(f64),
-    /// Exact numerics, kept as text because they do not fit a float without losing digits.
+    /// Exact numbers stored as text to avoid rounding.
     Decimal(String),
     Text(String),
     /// A binary value.

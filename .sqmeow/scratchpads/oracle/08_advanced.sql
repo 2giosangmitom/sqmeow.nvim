@@ -1,6 +1,6 @@
--- Advanced smoke checks: run after 02_create (03_read first is fine).
--- Tolerant of 04_update/05_delete results. Read-only against fixtures except
--- self-cleaning sqmeow_tmp_adv* objects. Run statement-by-statement with <CR>.
+-- Run after 02_create. You can also run 03_read, 04_update, or 05_delete first.
+-- Press <CR> to run one statement at a time. Writes use scratch objects
+-- named sqmeow_tmp_adv*, which the script removes.
 
 -- Aggregation: GROUP BY + HAVING.
 SELECT status, COUNT(*) AS orders, SUM(total_cents) AS revenue_cents,
@@ -71,7 +71,7 @@ WHERE n >= 4 ORDER BY n DESC;
 SELECT id, name FROM sqmeow_customers c WHERE NOT EXISTS
   (SELECT 1 FROM sqmeow_orders o WHERE o.customer_id = c.id) ORDER BY id;
 
--- CTE + hierarchical query (CONNECT BY doubles as a loop equivalent).
+-- CTEs and row generation with CONNECT BY.
 WITH city_revenue AS (
   SELECT c.city, SUM(o.total_cents) AS revenue_cents
   FROM sqmeow_customers c JOIN sqmeow_orders o ON o.customer_id = c.id
@@ -101,7 +101,7 @@ SELECT customer_id, ordered_on, total_cents,
          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_orders
 FROM sqmeow_orders ORDER BY customer_id, ordered_on;
 
--- Join flavors: inner/left/right/full/cross/self + anti-join.
+-- Inner, outer, cross, self, and anti-joins.
 SELECT c.name, o.status FROM sqmeow_customers c
 JOIN sqmeow_orders o ON o.customer_id = c.id ORDER BY c.id FETCH FIRST 5 ROWS ONLY;
 SELECT c.name, o.id AS order_id FROM sqmeow_customers c
@@ -140,9 +140,8 @@ GROUP BY CUBE (status) ORDER BY status;
 SELECT status, COUNT(*) AS n FROM sqmeow_orders
 GROUP BY GROUPING SETS ((status), ()) ORDER BY status;
 
--- Scratch table lifecycle: insert/update/upsert/delete on a copy, fixtures untouched.
--- Oracle has no DROP ... IF EXISTS. The initial drops ignore missing objects;
--- the trailing drops remove them so the file can run again.
+-- Insert, update, upsert, and delete rows in a copy. Ignore missing scratch
+-- objects at the start and drop the scratch objects again at the end.
 BEGIN
   EXECUTE IMMEDIATE 'DROP TABLE sqmeow_tmp_adv';
 EXCEPTION
@@ -175,7 +174,7 @@ DELETE FROM sqmeow_tmp_adv WHERE total_cents < 2000;
 SELECT COUNT(*) AS remaining FROM sqmeow_tmp_adv;
 DROP TABLE sqmeow_tmp_adv;
 
--- View lifecycle with quiet first drop so reruns stay clean.
+-- Create, read, and drop a view. Ignore a missing view on the first drop.
 BEGIN
   EXECUTE IMMEDIATE 'DROP VIEW sqmeow_tmp_adv_view';
 EXCEPTION

@@ -1,8 +1,7 @@
--- Advanced smoke checks: run after 02_create (03_read first is fine).
--- Tolerant of 04_update/05_delete results. Read-only against fixtures except
--- self-cleaning sqmeow_tmp_adv_* objects. Run statement-by-statement with <CR>.
--- CockroachDB differences from PostgreSQL: no DO blocks and no stored
--- procedures. These checks use SET/SHOW for variables and generate_series for rows.
+-- Run after 02_create. You can also run 03_read, 04_update, or 05_delete first.
+-- Press <CR> to run one statement at a time. Writes use scratch objects
+-- named sqmeow_tmp_adv_*, which the script removes.
+-- These examples use SET/SHOW for session settings and generate_series for rows.
 
 -- Aggregation: GROUP BY + HAVING + FILTER.
 SELECT status, COUNT(*) AS orders, SUM(total_cents) AS revenue_cents,
@@ -76,8 +75,7 @@ WITH city_revenue AS (
   GROUP BY c.city
 )
 SELECT city, revenue_cents FROM city_revenue ORDER BY revenue_cents DESC;
--- Recursive CTEs are unsupported on CockroachDB: generate_series covers
--- loop-style row generation instead.
+-- Generate a sequence of rows with generate_series.
 SELECT n, n * n AS square FROM GENERATE_SERIES(1, 5) AS n;
 
 -- Window functions: ranking, offsets, running totals, buckets, first/last.
@@ -102,7 +100,7 @@ FROM sqmeow_orders
 WINDOW w AS (PARTITION BY customer_id ORDER BY ordered_on ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
 ORDER BY customer_id, ordered_on;
 
--- Join flavors: inner/left/right/full/cross/self + anti-join.
+-- Inner, outer, cross, self, and anti-joins.
 SELECT c.name, o.status FROM sqmeow_customers c
 JOIN sqmeow_orders o ON o.customer_id = c.id ORDER BY c.id LIMIT 5;
 SELECT c.name, o.id AS order_id FROM sqmeow_customers c

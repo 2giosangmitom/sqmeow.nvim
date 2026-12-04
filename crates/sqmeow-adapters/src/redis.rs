@@ -167,8 +167,7 @@ impl RedisAdapter {
 
         let info = url.into_connection_info().map_err(Error::driver)?;
         let db = info.redis_settings().db();
-        // RESP3, so a hash arrives as a map of fields and a score as a number, rather than as one
-        // flat list of strings whose shape has to be guessed.
+        // RESP3 returns hashes as maps and scores as numbers.
         let settings = info
             .redis_settings()
             .clone()
@@ -177,7 +176,7 @@ impl RedisAdapter {
 
         let config = AsyncConnectionConfig::new()
             .set_connection_timeout(Some(crate::CONNECT_TIMEOUT))
-            // The driver gives up on a reply after half a second unless told otherwise.
+            // Disable the driver's default half-second response timeout.
             .set_response_timeout(None);
         let connection = client
             .get_multiplexed_async_connection_with_config(&config)
@@ -281,7 +280,7 @@ impl RedisAdapter {
     }
 
     async fn query<T: FromRedisValue>(&self, command: &Cmd) -> Result<T> {
-        // A connection is a handle onto shared sockets, so a clone is the same session.
+        // Cloned handles share the same sockets and session.
         command
             .query_async(&mut self.link.clone())
             .await
@@ -395,7 +394,7 @@ impl Adapter for RedisAdapter {
         }
 
         let types: Vec<String> = match &self.link {
-            // Every `TYPE` in one round trip, rather than one per key.
+            // Pipeline `TYPE` requests in one round trip.
             Link::Server(_) => {
                 let mut pipeline = redis::pipe();
                 for name in &names {
@@ -406,7 +405,7 @@ impl Adapter for RedisAdapter {
                     .await
                     .map_err(Error::driver)?
             }
-            // A cluster's keys sit on different nodes, so each `TYPE` goes to its own.
+            // Route each `TYPE` to the node for its key.
             Link::Cluster(_) => {
                 let asked = names.iter().map(|name| async move {
                     self.query::<String>(redis::cmd("TYPE").arg(name.as_slice()))
@@ -543,7 +542,7 @@ impl Adapter for RedisAdapter {
                 "a command failed, and Redis kept the ones that did not: {error}"
             )));
         }
-        // `RENAMENX` answers 0 rather than failing when the new name is taken.
+        // `RENAMENX` returns 0 when the new name is taken.
         for (line, reply) in statements.iter().zip(replies) {
             if let (Value::Int(0), Ok(words)) = (reply, split_command(line))
                 && let [command, from, to] = words.as_slice()
@@ -582,7 +581,7 @@ impl Adapter for RedisAdapter {
 
     /// Only the database the connection is on.
     async fn schemas(&self) -> Result<Vec<SchemaNode>> {
-        // `CLIENT INFO` rather than the URL.
+        // Read the database selected by this session from `CLIENT INFO`.
         let info: String = self
             .query(redis::cmd("CLIENT").arg("INFO"))
             .await
@@ -605,7 +604,7 @@ impl Adapter for RedisAdapter {
         Ok(Vec::new())
     }
 
-    /// A key has no columns. The drawer draws keys as leaves, so this is never asked for.
+    /// Redis keys have no columns and appear as leaves in the drawer.
     async fn columns(&self, _schema: &str, _relation: &str) -> Result<Vec<ColumnNode>> {
         Ok(Vec::new())
     }
@@ -731,8 +730,8 @@ fn plan(result: &ResultSet, changes: &Changes) -> Result<Vec<String>> {
     };
     let kind = *kind;
     let key = quote(key);
-    // A deleted list element is marked by its index, then every mark is removed at once, so an equal
-    // element elsewhere in the list stays.
+    // Mark deletions by list index, then remove the markers together.
+    // This preserves equal values at other indices.
     let deleted = quote(&format!(
         "sqmeow:deleted:{}",
         std::time::SystemTime::now()
@@ -784,7 +783,7 @@ fn plan(result: &ResultSet, changes: &Changes) -> Result<Vec<String>> {
             check_column(source, result, *column)?;
         }
         let row = *row;
-        // Redis holds no NULL, so a value set to one goes the way a deleted row does.
+        // Treat NULL edits as deletions because Redis does not store NULL.
         if cells.iter().any(|(_, value)| *value == Edit::Null) {
             commands.push(removal(row)?);
             continue;
@@ -1081,7 +1080,7 @@ fn common_type(rows: &[Vec<Cell>], index: usize) -> String {
     .to_owned()
 }
 
-/// A reply without its RESP3 attribute, which annotates a reply rather than being one.
+/// Unwrap the reply from its RESP3 metadata.
 fn strip_attribute(value: Value) -> Value {
     match value {
         Value::Attribute { data, .. } => strip_attribute(*data),
@@ -1112,8 +1111,7 @@ fn cell(value: Value) -> Cell {
                 .collect(),
         ),
         Value::Attribute { data, .. } => cell(*data),
-        // An error inside a reply, such as one command of a transaction failing, is that command's
-        // answer rather than a failure of the whole reply.
+        // Keep per-command errors as values inside a larger reply.
         Value::ServerError(error) => Cell::Text(error.to_string()),
         // The enum is non-exhaustive.
         other => Cell::Unsupported {

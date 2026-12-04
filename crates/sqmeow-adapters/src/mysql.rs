@@ -405,9 +405,8 @@ impl Adapter for MySqlAdapter {
             let result = self.execute_bound(&sql, &[], PLAN_ROWS, cancel).await?;
             return column(engine, format, &result, 0);
         }
-        // The MySQL optimizer can invoke stored functions even for an estimate.
-        // Use a disposable read-only session so that cannot modify persistent
-        // tables or interfere with the user's transaction.
+        // Even a plan estimate can invoke stored functions. Use a separate
+        // read-only session to protect persistent tables and the user's transaction.
         let work = async {
             let options = OptsBuilder::from_opts(self.options.clone()).db_name(database);
             let mut client = native::connect(options.into(), self.preferred_tls)
@@ -587,7 +586,7 @@ impl Adapter for MySqlAdapter {
             .await
     }
 
-    /// MySQL has no schemas within a database, so its databases fill that level of the tree.
+    /// List MySQL databases at the drawer's schema level.
     async fn schemas(&self) -> Result<Vec<SchemaNode>> {
         let rows = query(
             "select schema_name as name, schema_name = database() as is_default
@@ -605,7 +604,7 @@ impl Adapter for MySqlAdapter {
                 Some(SchemaNode {
                     name: row.try_get::<String, _>("name").ok()?,
                     // `database()` is null when the URL named no database, and comparing against
-                    // null is null rather than false.
+                    // Preserve NULL as distinct from false.
                     is_default: row
                         .try_get::<Option<bool>, _>("is_default")
                         .ok()?

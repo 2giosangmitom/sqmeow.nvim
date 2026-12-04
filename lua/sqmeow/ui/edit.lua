@@ -162,12 +162,12 @@ function M.toggle_delete(targets)
   end)
   local before = {}
   for _, row in ipairs(rows) do
-    -- `false` rather than nil, so a row that was not deleted is still remembered.
+    -- Store `false` to remember that the row was not deleted.
     before[row] = deletes[row] or false
     deletes[row] = (not keep) or nil
   end
 
-  -- Highest first, so removing one does not move the next.
+  -- Remove higher indices first to keep lower indices stable.
   table.sort(added, function(a, b)
     return a > b
   end)
@@ -260,7 +260,7 @@ local function current_text(call, target, column)
     return ''
   end
 
-  -- The full value, line breaks and all, rather than the flattened one the grid holds.
+  -- Edit the original value, including line breaks.
   local row =
     require('sqmeow.rpc.client').request('row', { call_id = call.call_id, row = target.row })
   local cell = row and row[column + 1]

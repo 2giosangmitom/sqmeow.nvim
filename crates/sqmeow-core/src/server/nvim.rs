@@ -1,3 +1,5 @@
+//! Typed Neovim event and Lua notification helpers over [`Client`].
+
 use rmpv::Value;
 
 use crate::rpc::client::Client;
