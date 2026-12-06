@@ -54,47 +54,67 @@ function M.resolve_backend(preferred)
 end
 
 ---@class sqmeow.PickerItem
----@field kind 'table'|'column'
+---@field kind 'table'|'view'|'column'
 ---@field text string Searchable text.
 ---@field label string Display label (`orders` or `orders.id`).
----@field qualified string Dialect-quoted qualified table name or column name.
+---@field qualified string Dialect-quoted qualified relation or column reference.
 ---@field sub string Secondary metadata (`N cols · M FKs` or column type).
 ---@field table sqmeow.SchemaTable
 ---@field column table|nil
 ---@field preview_lines string[]
 
---- Build flat table and column picker items from a loaded `sqmeow.Schema`.
+--- Icon for a picker item's kind.
+---@param kind 'table'|'view'|'column'
+---@return string
+local function item_icon(kind)
+  local icons = require('sqmeow.core.icons')
+  if kind == 'view' then
+    return (icons.get('view'))
+  end
+  if kind == 'column' then
+    return (icons.get('column'))
+  end
+  return (icons.get('table'))
+end
+
+--- Build flat table, view, and column picker items from a loaded `sqmeow.Schema`.
 ---@param schema sqmeow.Schema
 ---@return sqmeow.PickerItem[]
 function M.build_items(schema)
+  local sql_mod = require('sqmeow.core.sql')
   local dialect = schema.dialect
   local items = {}
   for _, tbl in ipairs(schema.tables or {}) do
     local preview_lines = templates.format_preview(tbl)
     local cols = tbl.columns or {}
     local fks = tbl.foreign_keys or {}
-    local qtbl = templates.qualified_name(dialect, tbl)
+    local parts = templates.relation_parts(tbl.schema, tbl.relation)
+    local qtbl = sql_mod.qualify(dialect, parts)
     local tbl_label = (tbl.schema and tbl.schema ~= '' and tbl.schema ~= schema.schema)
         and (tbl.schema .. '.' .. tbl.relation)
       or tbl.relation
+    local is_view = tbl.kind == 'view' or tbl.kind == 'materialized view'
 
     table.insert(items, {
-      kind = 'table',
+      kind = is_view and 'view' or 'table',
       text = ('%s %s'):format(tbl_label, tbl.schema or ''),
       label = tbl_label,
       qualified = qtbl,
-      sub = ('%d cols · %d FKs'):format(#cols, #fks),
+      sub = is_view and ('view · %d cols'):format(#cols)
+        or ('%d cols · %d FKs'):format(#cols, #fks),
       table = tbl,
       preview_lines = preview_lines,
     })
 
     for _, col in ipairs(cols) do
-      local col_label = tbl_label .. '.' .. (col.name or '')
+      local col_name = col.name or ''
+      local col_label = tbl_label .. '.' .. col_name
+      local col_parts = vim.list_extend(vim.deepcopy(parts), { col_name })
       table.insert(items, {
         kind = 'column',
         text = ('%s %s'):format(col_label, col.type_name or ''),
         label = col_label,
-        qualified = require('sqmeow.core.sql').quote(dialect, col.name or ''),
+        qualified = sql_mod.qualify(dialect, col_parts),
         sub = col.type_name or '',
         table = tbl,
         column = col,
@@ -103,6 +123,19 @@ function M.build_items(schema)
     end
   end
   return items
+end
+
+--- Whether a buffer already contains `-- @param` annotations.
+---@param buf integer
+---@return boolean
+local function buffer_has_params(buf)
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  for _, line in ipairs(lines) do
+    if line:match('^%s*%-%-%s*@param%s+') then
+      return true
+    end
+  end
+  return false
 end
 
 --- Insert SQL into the current writable SQL editing buffer, or open a bound scratch buffer.
@@ -122,8 +155,14 @@ function M.insert_or_open_sql(text, opts)
     or ft == 'cql'
   local lines = vim.split(text, '\n', { plain = true })
 
+  local pinned = vim.b[cur_buf].sqmeow_connection
+  local conn_matches = (pinned == nil or pinned == '' or pinned == opts.connection)
+  local has_param_conflict = text:find('-- @param ', 1, true) ~= nil and buffer_has_params(cur_buf)
+
   if
     is_sql
+    and conn_matches
+    and not has_param_conflict
     and vim.bo[cur_buf].modifiable
     and vim.bo[cur_buf].buftype ~= 'terminal'
     and vim.bo[cur_buf].buftype ~= 'prompt'
@@ -259,9 +298,6 @@ end
 ---@param actions table<string, fun(item: sqmeow.PickerItem|nil)>
 local function open_snacks(schema, items, actions)
   local snacks = require('snacks')
-  local icons = require('sqmeow.core.icons')
-  local tbl_icon = icons.get('table')
-  local col_icon = icons.get('column')
 
   local snack_items = vim.tbl_map(function(item)
     return vim.tbl_extend('force', item, {
@@ -281,15 +317,16 @@ local function open_snacks(schema, items, actions)
     items = snack_items,
     preview = 'preview',
     format = function(item)
-      if item.kind == 'table' then
+      local icon = item_icon(item.kind)
+      if item.kind ~= 'column' then
         return {
-          { tbl_icon .. ' ', 'Special' },
+          { icon .. ' ', 'Special' },
           { item.label, 'Title' },
           { '  (' .. item.sub .. ')', 'Comment' },
         }
       end
       return {
-        { col_icon .. ' ', 'DiagnosticInfo' },
+        { icon .. ' ', 'DiagnosticInfo' },
         { item.label, 'Normal' },
         { '  ' .. item.sub, 'Comment' },
       }
@@ -341,9 +378,6 @@ local function open_telescope(schema, items, actions)
   local previewers = require('telescope.previewers')
   local t_actions = require('telescope.actions')
   local action_state = require('telescope.actions.state')
-  local icons = require('sqmeow.core.icons')
-  local tbl_icon = icons.get('table')
-  local col_icon = icons.get('column')
 
   local function run(prompt_bufnr, fn)
     local selection = action_state.get_selected_entry()
@@ -357,8 +391,7 @@ local function open_telescope(schema, items, actions)
       finder = finders.new_table({
         results = items,
         entry_maker = function(item)
-          local prefix = item.kind == 'table' and tbl_icon or col_icon
-          local display = ('%s %s  %s'):format(prefix, item.label, item.sub)
+          local display = ('%s %s  %s'):format(item_icon(item.kind), item.label, item.sub)
           return {
             value = item,
             display = display,
@@ -412,17 +445,21 @@ end
 ---@param actions table<string, fun(item: sqmeow.PickerItem|nil)>
 local function open_fzf_lua(schema, items, actions)
   local fzf = require('fzf-lua')
-  local icons = require('sqmeow.core.icons')
-  local tbl_icon = icons.get('table')
-  local col_icon = icons.get('column')
 
   local lines = {}
-  local by_line = {}
-  for _, item in ipairs(items) do
-    local prefix = item.kind == 'table' and tbl_icon or col_icon
-    local line = ('%s %s  %s'):format(prefix, item.label, item.sub)
+  for idx, item in ipairs(items) do
+    -- Prefix each entry with its 1-based index (hidden via `--with-nth=2..`) so duplicate
+    -- display strings still map unambiguously to their exact item.
+    local line = ('%d\t%s %s  %s'):format(idx, item_icon(item.kind), item.label, item.sub)
     table.insert(lines, line)
-    by_line[line] = item
+  end
+
+  local function resolve_entry(entry_str)
+    if type(entry_str) ~= 'string' then
+      return nil
+    end
+    local idx = tonumber(entry_str:match('^(%d+)\t'))
+    return idx and items[idx] or nil
   end
 
   local previewer = nil
@@ -435,7 +472,7 @@ local function open_fzf_lua(schema, items, actions)
       return self
     end
     function Previewer:populate_preview_buf(entry_str)
-      local item = by_line[entry_str]
+      local item = resolve_entry(entry_str)
       local tmpbuf = self:get_tmp_buffer()
       vim.api.nvim_buf_set_lines(tmpbuf, 0, -1, false, item and item.preview_lines or {})
       vim.bo[tmpbuf].filetype = 'markdown'
@@ -446,13 +483,16 @@ local function open_fzf_lua(schema, items, actions)
 
   local function wrap(fn)
     return function(selected)
-      local entry = selected and selected[1]
-      fn(entry and by_line[entry] or nil)
+      fn(resolve_entry(selected and selected[1]))
     end
   end
 
   fzf.fzf_exec(lines, {
     prompt = ('DB Objects [%s]> '):format(schema.connection or 'db'),
+    fzf_opts = {
+      ['--delimiter'] = '\t',
+      ['--with-nth'] = '2..',
+    },
     previewer = previewer,
     actions = {
       default = wrap(actions.open_sql),
@@ -471,20 +511,34 @@ end
 ---@param items sqmeow.PickerItem[]
 ---@param actions table<string, fun(item: sqmeow.PickerItem|nil)>
 local function open_select(schema, items, actions)
-  local icons = require('sqmeow.core.icons')
-  local tbl_icon = icons.get('table')
-  local col_icon = icons.get('column')
-
   vim.ui.select(items, {
     prompt = ('DB Objects [%s]'):format(schema.connection or 'db'),
     format_item = function(item)
-      local prefix = item.kind == 'table' and tbl_icon or col_icon
-      return ('%s %s  (%s)'):format(prefix, item.label, item.sub)
+      return ('%s %s  (%s)'):format(item_icon(item.kind), item.label, item.sub)
     end,
   }, function(choice)
-    if choice then
-      actions.open_sql(choice)
+    if not choice then
+      return
     end
+    local menu = {
+      { label = 'Open SQL Preview', run = actions.open_sql },
+      { label = 'Grid Peek', run = actions.grid_peek },
+      { label = 'Table Structure', run = actions.open_structure },
+      { label = 'Open ERD', run = actions.open_erd },
+      { label = 'SQL Templates', run = actions.open_templates },
+      { label = 'Yank Qualified Name', run = actions.yank_name },
+      { label = 'Refresh Schema', run = actions.refresh },
+    }
+    vim.ui.select(menu, {
+      prompt = ('Action [%s]'):format(choice.label),
+      format_item = function(entry)
+        return entry.label
+      end,
+    }, function(action_choice)
+      if action_choice then
+        action_choice.run(choice)
+      end
+    end)
   end)
 end
 
@@ -515,7 +569,7 @@ function M.select_template(tbl, schema)
   end)
 end
 
---- Fuzzy-search tables and columns in the active schema.
+--- Fuzzy-search tables, views, and columns in the active schema.
 ---@param opts table|nil `sqmeow.SchemaOpts` plus optional `picker` backend override.
 ---@return boolean started
 ---@return string|nil err
@@ -530,6 +584,9 @@ function M.open_find(opts)
     conn_id = opts.conn_id,
     connection = opts.connection,
     schema = opts.schema,
+    relation = opts.relation,
+    hops = opts.hops,
+    include_views = true,
   }
   return require('sqmeow.api.view').schema(schema_opts, function(schema, err)
     vim.schedule(function()
@@ -538,7 +595,7 @@ function M.open_find(opts)
       end
       local items = M.build_items(schema)
       if #items == 0 then
-        return utils.notify('no tables found in schema', vim.log.levels.WARN)
+        return utils.notify('no tables or views found in schema', vim.log.levels.WARN)
       end
       local actions = make_actions(schema, opts)
       if backend == 'snacks' then

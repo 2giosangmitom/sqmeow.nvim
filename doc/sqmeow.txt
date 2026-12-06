@@ -1051,6 +1051,7 @@ Class ~
 Fields ~
 {schema} `(string|nil)` Empty or nil for schema-less adapters.
 {relation} `(string)`
+{kind} `(string|nil)` Node kind (`'table'`, `'view'`, `'materialized view'`, `'relation'`).
 {columns} `(table[])` Column nodes: `name`, `type_name`, `nullable`, `primary_key`.
 {indexes} `(table[]|nil)` `name`, `columns`, `unique`, `primary`, `partial`,
 `collations` (per key column, empty when unknown).
@@ -1081,6 +1082,7 @@ Fields ~
 {relation} `(string|nil)` Read only this table and its foreign-key neighbors.
 {hops} `(integer|nil)` Neighborhood depth when `relation` is set (default 1;
 0 reads only `relation`).
+{include_views} `(boolean|nil)` Include views alongside tables (default false).
 
 ------------------------------------------------------------------------------
                                                                  *sqmeow-schema*
@@ -1130,12 +1132,14 @@ Usage ~
 ------------------------------------------------------------------------------
                                                                    *sqmeow-find*
                          `sqmeow.api.view.find`({opts})
-Fuzzy-search tables and columns in the active schema with a structure preview.
+Fuzzy-search tables, views, and columns in the active schema with a structure preview.
 
 Supports `Snacks.picker`, `telescope.nvim`, `fzf-lua`, and Neovim's built-in
-`vim.ui.select` (configured via `ui.picker` in |sqmeow-config|). Actions from
-the picker: `<CR>` open SQL preview, `<M-p>` grid peek, `<M-s>` structure,
-`<M-e>` ERD, `<M-t>` SQL templates, `<M-y>` yank qualified name, `<M-r>` refresh.
+`vim.ui.select` (configured via `ui.picker` in |sqmeow-config|). In `snacks`,
+`telescope`, and `fzf-lua`, picker actions are bound directly: `<CR>` open SQL
+preview, `<M-p>` grid peek, `<M-s>` structure, `<M-e>` ERD, `<M-t>` SQL
+templates, `<M-y>` yank qualified name, `<M-r>` refresh. The `vim.ui.select`
+fallback prompts for the action after choosing an object.
 Parameters ~
 {opts} `(table|nil)` `sqmeow.SchemaOpts` plus optional `picker` backend override.
 Return ~

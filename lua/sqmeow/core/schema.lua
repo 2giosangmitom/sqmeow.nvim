@@ -189,11 +189,12 @@ local function resolve_schema(conn_id, schema, done)
   end)
 end
 
---- The tables of `schema`, in the catalog's spelling.
+--- The tables (and optionally views) of `schema`, in the catalog's spelling.
 ---@param conn_id integer
 ---@param schema string
----@param done fun(tables: { schema: string, relation: string }[]|nil, err: string|nil)
-local function schema_tables(conn_id, schema, done)
+---@param include_views boolean
+---@param done fun(tables: { schema: string, relation: string, kind: string|nil }[]|nil, err: string|nil)
+local function schema_tables(conn_id, schema, include_views, done)
   children(conn_id, { schema, 'tables' }, function(nodes, err)
     if not nodes then
       return done(nil, err)
@@ -203,10 +204,20 @@ local function schema_tables(conn_id, schema, done)
     -- table-like relations arrive as `relation`.
     for _, node in ipairs(nodes) do
       if node.kind == 'table' or node.kind == 'relation' then
-        table.insert(tables, { schema = schema, relation = node.name })
+        table.insert(tables, { schema = schema, relation = node.name, kind = node.kind })
       end
     end
-    done(tables)
+    if not include_views then
+      return done(tables)
+    end
+    children(conn_id, { schema, 'views' }, function(view_nodes)
+      for _, node in ipairs(view_nodes or {}) do
+        if node.kind == 'view' or node.kind == 'materialized view' or node.kind == 'relation' then
+          table.insert(tables, { schema = schema, relation = node.name, kind = node.kind })
+        end
+      end
+      done(tables)
+    end)
   end)
 end
 
@@ -357,13 +368,15 @@ function M.collect(opts, callback)
     if not schema then
       return callback(nil, schema_err)
     end
-    schema_tables(conn.id, schema, function(tables, list_err)
+    local include_views = opts.include_views == true
+    schema_tables(conn.id, schema, include_views, function(tables, list_err)
       if not tables then
         return callback(nil, list_err)
       end
       if not relation then
         if #tables == 0 then
-          return callback(nil, ('no tables found in %s'):format(schema))
+          local noun = include_views and 'tables or views' or 'tables'
+          return callback(nil, ('no %s found in %s'):format(noun, schema))
         end
         return finish(tables)
       end

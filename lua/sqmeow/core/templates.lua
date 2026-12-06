@@ -50,21 +50,87 @@ local function returning_suffix(dialect)
   return ';'
 end
 
---- Append a `-- @param` header and return its sanitized placeholder name.
----@param headers string[]
----@param seen table<string, integer>
+--- Map a database column type name to a valid `-- @param` kind (`text`, `int`, `float`, `bool`).
+---@param type_name string|nil
+---@param default_kind 'text'|'int'|'float'|'bool'|nil
+---@return 'text'|'int'|'float'|'bool'
+function M.param_kind(type_name, default_kind)
+  if type(type_name) ~= 'string' or vim.trim(type_name) == '' then
+    return default_kind or 'text'
+  end
+  local name = vim.trim(type_name)
+  local paren = name:find('(', 1, true)
+  if paren then
+    name = vim.trim(name:sub(1, paren - 1))
+  end
+  while name:sub(-2) == '[]' do
+    name = vim.trim(name:sub(1, -3))
+  end
+  local norm = name:upper()
+  if norm:find('BOOL', 1, true) then
+    return 'bool'
+  end
+  if
+    norm:find('FLOAT', 1, true)
+    or norm:find('DOUBLE', 1, true)
+    or norm:find('REAL', 1, true)
+    or norm:find('NUMERIC', 1, true)
+    or norm:find('DECIMAL', 1, true)
+    or norm:find('MONEY', 1, true)
+  then
+    return 'float'
+  end
+  if
+    norm:find('INT', 1, true)
+    or norm:find('SERIAL', 1, true)
+    or norm == 'LONG'
+    or norm == 'OID'
+    or norm == 'COUNTER'
+    or norm == 'NUMBER'
+    or norm == 'BIT'
+  then
+    return 'int'
+  end
+  return 'text'
+end
+
+--- Whether a primary-key column has database-generated values and can be omitted from `INSERT`.
 ---@param col table
----@param default_type string
+---@return boolean
+local function is_generated_pk(col)
+  if not col.primary_key then
+    return false
+  end
+  if col.generated == true or col.identity == true or col.auto_increment == true then
+    return true
+  end
+  return type(col.default) == 'string' and vim.trim(col.default) ~= ''
+end
+
+--- Append a `-- @param` header and return its unique, valid placeholder name.
+---@param headers string[]
+---@param used table<string, boolean>
+---@param col table
+---@param default_kind 'text'|'int'|'float'|'bool'
 ---@return string
-local function add_param(headers, seen, col, default_type)
+local function add_param(headers, used, col, default_kind)
   local base = (col.name or 'param'):gsub('[^%w_]', '_')
   if base == '' then
     base = 'param'
+  elseif base:match('^%d') then
+    base = 'p_' .. base
   end
-  local count = seen[base] or 0
-  seen[base] = count + 1
-  local pname = count == 0 and base or (base .. '_' .. tostring(count + 1))
-  table.insert(headers, ('-- @param %s %s'):format(pname, col.type_name or default_type))
+  local pname = base
+  local suffix = 2
+  while used[pname] do
+    pname = base .. '_' .. tostring(suffix)
+    suffix = suffix + 1
+  end
+  used[pname] = true
+  table.insert(
+    headers,
+    ('-- @param %s %s'):format(pname, M.param_kind(col.type_name, default_kind))
+  )
   return pname
 end
 
@@ -85,6 +151,7 @@ function M.build(tbl, dialect)
 
   local pk_cols = {}
   local non_pk_cols = {}
+  local ins_cols = {}
   local all_col_names = {}
   for _, col in ipairs(cols) do
     local qcol = sql.quote(dialect, col.name)
@@ -94,10 +161,17 @@ function M.build(tbl, dialect)
     else
       table.insert(non_pk_cols, col)
     end
+    if not is_generated_pk(col) then
+      table.insert(ins_cols, col)
+    end
+  end
+  if #ins_cols == 0 then
+    ins_cols = cols
   end
 
   local top_prefix, tail_suffix = limit_clauses(dialect, 100)
   local ret_suffix = returning_suffix(dialect)
+  local alias_kw = (dialect or ''):lower() == 'oracle' and ' ' or ' AS '
   local templates = {}
 
   -- 1. Explicit-column SELECT.
@@ -137,7 +211,7 @@ function M.build(tbl, dialect)
       end
       table.insert(
         join_lines,
-        ('LEFT JOIN %s AS %s ON %s'):format(qtarget, alias, table.concat(conds, ' AND '))
+        ('LEFT JOIN %s%s%s ON %s'):format(qtarget, alias_kw, alias, table.concat(conds, ' AND '))
       )
       table.insert(select_lines, ('  %s.*'):format(alias))
     end
@@ -145,10 +219,11 @@ function M.build(tbl, dialect)
       id = 'select_join',
       name = ('SELECT + Foreign Key JOINs (%d FK%s)'):format(#fks, #fks == 1 and '' or 's'),
       desc = 'Auto-join referenced parent tables from foreign keys',
-      sql = (('SELECT %s\n%s\nFROM %s AS t\n%s%s'):format(
+      sql = (('SELECT %s\n%s\nFROM %s%st\n%s%s'):format(
         top_prefix,
         table.concat(select_lines, ',\n'),
         qtbl,
+        alias_kw,
         table.concat(join_lines, '\n'),
         tail_suffix
       )):gsub('^SELECT \n', 'SELECT\n'),
@@ -156,11 +231,10 @@ function M.build(tbl, dialect)
   end
 
   -- 3. Parameterized INSERT.
-  local ins_cols = #non_pk_cols > 0 and non_pk_cols or cols
   if #ins_cols > 0 then
-    local ins_headers, ins_seen, ins_names, ins_vals = {}, {}, {}, {}
+    local ins_headers, ins_used, ins_names, ins_vals = {}, {}, {}, {}
     for _, col in ipairs(ins_cols) do
-      local pname = add_param(ins_headers, ins_seen, col, 'text')
+      local pname = add_param(ins_headers, ins_used, col, 'text')
       table.insert(ins_names, '  ' .. sql.quote(dialect, col.name))
       table.insert(ins_vals, '  :' .. pname)
     end
@@ -178,16 +252,15 @@ function M.build(tbl, dialect)
     })
   end
 
-  -- 4. PK-scoped UPDATE.
-  local where_cols = #pk_cols > 0 and pk_cols or (cols[1] and { cols[1] } or {})
-  if #non_pk_cols > 0 and #where_cols > 0 then
-    local upd_headers, upd_seen, set_lines, where_lines = {}, {}, {}, {}
+  -- 4. PK-scoped UPDATE (only when the table declares a primary key).
+  if #non_pk_cols > 0 and #pk_cols > 0 then
+    local upd_headers, upd_used, set_lines, where_lines = {}, {}, {}, {}
     for _, col in ipairs(non_pk_cols) do
-      local pname = add_param(upd_headers, upd_seen, col, 'text')
+      local pname = add_param(upd_headers, upd_used, col, 'text')
       table.insert(set_lines, ('  %s = :%s'):format(sql.quote(dialect, col.name), pname))
     end
-    for _, col in ipairs(where_cols) do
-      local pname = add_param(upd_headers, upd_seen, col, 'integer')
+    for _, col in ipairs(pk_cols) do
+      local pname = add_param(upd_headers, upd_used, col, 'int')
       table.insert(where_lines, ('%s = :%s'):format(sql.quote(dialect, col.name), pname))
     end
     table.insert(templates, {
@@ -204,11 +277,11 @@ function M.build(tbl, dialect)
     })
   end
 
-  -- 5. PK-scoped DELETE.
-  if #where_cols > 0 then
-    local del_headers, del_seen, del_where = {}, {}, {}
-    for _, col in ipairs(where_cols) do
-      local pname = add_param(del_headers, del_seen, col, 'integer')
+  -- 5. PK-scoped DELETE (only when the table declares a primary key).
+  if #pk_cols > 0 then
+    local del_headers, del_used, del_where = {}, {}, {}
+    for _, col in ipairs(pk_cols) do
+      local pname = add_param(del_headers, del_used, col, 'int')
       table.insert(del_where, ('%s = :%s'):format(sql.quote(dialect, col.name), pname))
     end
     table.insert(templates, {
@@ -239,7 +312,7 @@ function M.format_preview(tbl)
     local tgt_tbl = fk.target_relation or fk.target or ''
     for i, col_name in ipairs(fk.columns or {}) do
       local ref = (fk.referenced and fk.referenced[i]) or ''
-      fk_map[col_name:lower()] = ref ~= '' and (tgt_tbl .. '.' .. ref) or tgt_tbl
+      fk_map[col_name] = ref ~= '' and (tgt_tbl .. '.' .. ref) or tgt_tbl
     end
   end
 
@@ -248,7 +321,7 @@ function M.format_preview(tbl)
     if col.primary_key then
       table.insert(badges, 'PK')
     end
-    local fk_target = fk_map[(col.name or ''):lower()]
+    local fk_target = col.name and fk_map[col.name] or nil
     if fk_target then
       table.insert(badges, 'FK -> ' .. fk_target)
     end

@@ -285,6 +285,7 @@ end
 ---@class sqmeow.SchemaTable
 ---@field schema string|nil Empty or nil for schema-less adapters.
 ---@field relation string
+---@field kind string|nil Node kind (`'table'`, `'view'`, `'materialized view'`, `'relation'`).
 ---@field columns table[] Column nodes: `name`, `type_name`, `nullable`, `primary_key`.
 ---@field indexes table[]|nil `name`, `columns`, `unique`, `primary`, `partial`,
 --- `collations` (per key column, empty when unknown).
@@ -309,6 +310,7 @@ end
 ---@field relation string|nil Read only this table and its foreign-key neighbors.
 ---@field hops integer|nil Neighborhood depth when `relation` is set (default 1;
 --- 0 reads only `relation`).
+---@field include_views boolean|nil Include views alongside tables (default false).
 
 --- Read table structures (columns, indexes, foreign keys) for a schema or
 --- table neighborhood (`hops` foreign keys away).
@@ -353,12 +355,14 @@ function M.diagram(opts)
   return require('sqmeow.ui.erd').open(opts)
 end
 
---- Fuzzy-search tables and columns in the active schema with a structure preview.
+--- Fuzzy-search tables, views, and columns in the active schema with a structure preview.
 ---
 --- Supports `Snacks.picker`, `telescope.nvim`, `fzf-lua`, and Neovim's built-in
---- `vim.ui.select` (configured via `ui.picker` in |sqmeow-config|). Actions from
---- the picker: `<CR>` open SQL preview, `<M-p>` grid peek, `<M-s>` structure,
---- `<M-e>` ERD, `<M-t>` SQL templates, `<M-y>` yank qualified name, `<M-r>` refresh.
+--- `vim.ui.select` (configured via `ui.picker` in |sqmeow-config|). In `snacks`,
+--- `telescope`, and `fzf-lua`, picker actions are bound directly: `<CR>` open SQL
+--- preview, `<M-p>` grid peek, `<M-s>` structure, `<M-e>` ERD, `<M-t>` SQL
+--- templates, `<M-y>` yank qualified name, `<M-r>` refresh. The `vim.ui.select`
+--- fallback prompts for the action after choosing an object.
 ---@tag sqmeow-find
 ---@toc_entry Object search
 ---@param opts table|nil `sqmeow.SchemaOpts` plus optional `picker` backend override.
