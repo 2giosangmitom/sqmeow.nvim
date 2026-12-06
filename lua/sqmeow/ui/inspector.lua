@@ -173,14 +173,11 @@ function M.format_xml(raw)
         break
       end
       local tag = compact:sub(lt, gt)
-      if tag:match('^<%?') or tag:match('^<!') then
+      if tag:match('^<%?') or tag:match('^<!') or tag:match('%/>$') then
         table.insert(out, ('  '):rep(depth) .. tag)
         i = gt + 1
       elseif tag:match('^<%/') then
         depth = math.max(0, depth - 1)
-        table.insert(out, ('  '):rep(depth) .. tag)
-        i = gt + 1
-      elseif tag:match('%/>$') then
         table.insert(out, ('  '):rep(depth) .. tag)
         i = gt + 1
       else

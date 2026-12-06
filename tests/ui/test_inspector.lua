@@ -96,9 +96,9 @@ T['popup'] = MiniTest.new_set({
         call_id = 1,
         state = 'done',
         columns = {
-          { name = 'payload', type_name = 'jsonb', class = 'json' },
-          { name = 'doc', type_name = 'xml', class = 'text' },
-          { name = 'note', type_name = 'text', class = 'text' },
+          { name = 'payload', type_name = 'jsonb', class = 'json', nulls = false, numeric = false },
+          { name = 'doc', type_name = 'xml', class = 'text', nulls = false, numeric = false },
+          { name = 'note', type_name = 'text', class = 'text', nulls = false, numeric = false },
         },
       }
       rpc.request = function()
