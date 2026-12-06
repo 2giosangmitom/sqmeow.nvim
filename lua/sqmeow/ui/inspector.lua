@@ -9,6 +9,13 @@ local current_formatted = nil
 local current_minified = nil
 local current_label = nil
 
+local JSON_TYPES = {
+  JSON = true,
+  JSONB = true,
+  JSON_OBJECT = true,
+  JSON_ARRAY = true,
+}
+
 --- Normalize a database type name for matching.
 ---@param raw string|nil
 ---@return string
@@ -38,7 +45,7 @@ local function kind_from_type(raw)
   if norm == 'XML' or norm == 'XMLTYPE' or norm:sub(-8) == '.XMLTYPE' then
     return 'xml'
   end
-  if norm == 'JSON' or norm == 'JSONB' or norm:find('JSON', 1, true) then
+  if JSON_TYPES[norm] then
     return 'json'
   end
   return nil
@@ -61,57 +68,47 @@ function M.detect_kind(column)
   return nil
 end
 
---- Recursively pretty-print a decoded JSON value with 2-space indentation.
----@param val any
----@param indent integer
----@return string
-local function render_json(val, indent)
-  if val == nil or val == vim.NIL then
-    return 'null'
-  end
-  local kind = type(val)
-  if kind == 'boolean' or kind == 'number' then
-    return tostring(val)
-  end
-  if kind == 'string' then
-    return vim.json.encode(val)
-  end
-  if kind == 'table' then
-    if val == vim.empty_dict() then
-      return '{}'
-    end
-    local pad = ('  '):rep(indent + 1)
-    local close_pad = ('  '):rep(indent)
-    if vim.islist(val) then
-      if #val == 0 then
-        return '[]'
+--- Scan valid JSON text into raw tokens, preserving numeric literals verbatim.
+---@param text string
+---@return string[]
+local function tokenize_json(text)
+  local tokens = {}
+  local i = 1
+  local len = #text
+
+  while i <= len do
+    local ch = text:sub(i, i)
+    if ch == ' ' or ch == '\t' or ch == '\n' or ch == '\r' then
+      i = i + 1
+    elseif ch == '{' or ch == '}' or ch == '[' or ch == ']' or ch == ':' or ch == ',' then
+      table.insert(tokens, ch)
+      i = i + 1
+    elseif ch == '"' then
+      local j = i + 1
+      while j <= len do
+        local c = text:sub(j, j)
+        if c == '\\' then
+          j = j + 2
+        elseif c == '"' then
+          break
+        else
+          j = j + 1
+        end
       end
-      local items = {}
-      for _, item in ipairs(val) do
-        table.insert(items, pad .. render_json(item, indent + 1))
-      end
-      return '[\n' .. table.concat(items, ',\n') .. '\n' .. close_pad .. ']'
+      table.insert(tokens, text:sub(i, j))
+      i = j + 1
+    else
+      local stop = text:find('[%s%{%}%[%]:,]', i)
+      local token_end = stop and (stop - 1) or len
+      table.insert(tokens, text:sub(i, token_end))
+      i = token_end + 1
     end
-    local keys = vim.tbl_keys(val)
-    if #keys == 0 then
-      return '{}'
-    end
-    table.sort(keys, function(a, b)
-      return tostring(a) < tostring(b)
-    end)
-    local items = {}
-    for _, key in ipairs(keys) do
-      table.insert(
-        items,
-        pad .. vim.json.encode(tostring(key)) .. ': ' .. render_json(val[key], indent + 1)
-      )
-    end
-    return '{\n' .. table.concat(items, ',\n') .. '\n' .. close_pad .. '}'
   end
-  return vim.json.encode(tostring(val))
+
+  return tokens
 end
 
---- Pretty-print and minify a JSON value in pure Lua.
+--- Pretty-print and minify a JSON value in pure Lua without losing numeric precision.
 ---@param raw any
 ---@return string formatted
 ---@return string minified
@@ -119,91 +116,249 @@ end
 function M.format_json(raw)
   local text = type(raw) == 'table' and vim.json.encode(raw) or tostring(raw)
   text = text:gsub('\r\n', '\n')
-  local ok, decoded = pcall(vim.json.decode, text)
-  if ok then
-    local formatted = render_json(decoded, 0)
-    local ok_min, minified = pcall(vim.json.encode, decoded)
-    return formatted, ok_min and minified or vim.trim(text), true
+  local ok = pcall(vim.json.decode, text)
+  if not ok then
+    return text, vim.trim(text), false
   end
-  return text, vim.trim(text), false
+
+  local tokens = tokenize_json(text)
+  local out = {}
+  local depth = 0
+  local i = 1
+  local count = #tokens
+
+  while i <= count do
+    local tok = tokens[i]
+    local next_tok = tokens[i + 1]
+
+    if (tok == '{' and next_tok == '}') or (tok == '[' and next_tok == ']') then
+      table.insert(out, tok .. next_tok)
+      i = i + 2
+    elseif tok == '{' or tok == '[' then
+      depth = depth + 1
+      table.insert(out, tok .. '\n' .. ('  '):rep(depth))
+      i = i + 1
+    elseif tok == '}' or tok == ']' then
+      depth = math.max(0, depth - 1)
+      table.insert(out, '\n' .. ('  '):rep(depth) .. tok)
+      i = i + 1
+    elseif tok == ',' then
+      table.insert(out, ',\n' .. ('  '):rep(depth))
+      i = i + 1
+    elseif tok == ':' then
+      table.insert(out, ': ')
+      i = i + 1
+    else
+      table.insert(out, tok)
+      i = i + 1
+    end
+  end
+
+  return table.concat(out), table.concat(tokens), true
 end
 
---- Pretty-print and minify an XML string in pure Lua.
+--- Find the closing `>` of an XML tag, ignoring `>` inside quoted attribute values.
+---@param text string
+---@param start integer Index of `<`.
+---@return integer|nil
+local function find_tag_end(text, start)
+  local quote = nil
+  local len = #text
+  for j = start + 1, len do
+    local ch = text:sub(j, j)
+    if quote then
+      if ch == quote then
+        quote = nil
+      end
+    elseif ch == '"' or ch == "'" then
+      quote = ch
+    elseif ch == '>' then
+      return j
+    end
+  end
+  return nil
+end
+
+--- Tokenize XML text without stripping whitespace inside CDATA or text nodes.
+---@param text string
+---@return table[]
+local function tokenize_xml(text)
+  local tokens = {}
+  local i = 1
+  local len = #text
+
+  while i <= len do
+    local lt = text:find('<', i, true)
+    if not lt then
+      table.insert(tokens, { kind = 'text', raw = text:sub(i) })
+      break
+    end
+    if lt > i then
+      table.insert(tokens, { kind = 'text', raw = text:sub(i, lt - 1) })
+    end
+
+    if text:sub(lt, lt + 3) == '<!--' then
+      local close = text:find('-->', lt + 4, true)
+      local stop = close and (close + 2) or len
+      table.insert(tokens, { kind = 'comment', raw = text:sub(lt, stop) })
+      i = stop + 1
+    elseif text:sub(lt, lt + 8) == '<![CDATA[' then
+      local close = text:find(']]>', lt + 9, true)
+      local stop = close and (close + 2) or len
+      table.insert(tokens, { kind = 'cdata', raw = text:sub(lt, stop) })
+      i = stop + 1
+    else
+      local gt = find_tag_end(text, lt)
+      if not gt then
+        table.insert(tokens, { kind = 'text', raw = text:sub(lt) })
+        break
+      end
+      local tag = text:sub(lt, gt)
+      if tag:match('^<%?') or tag:match('^<!') then
+        table.insert(tokens, { kind = 'decl', raw = tag })
+      elseif tag:match('^<%/') then
+        local name = tag:match('^<%/([%w_:.-]+)')
+        table.insert(tokens, { kind = 'close', raw = tag, name = name })
+      elseif tag:match('%/>$') then
+        table.insert(tokens, { kind = 'selfclose', raw = tag })
+      else
+        local name = tag:match('^<([%w_:.-]+)')
+        table.insert(tokens, { kind = 'open', raw = tag, name = name })
+      end
+      i = gt + 1
+    end
+  end
+
+  return tokens
+end
+
+--- Find the index of the matching closing tag for `tokens[open_idx]`.
+---@param tokens table[]
+---@param open_idx integer
+---@return integer|nil
+local function find_matching_close(tokens, open_idx)
+  local target = tokens[open_idx].name
+  if not target then
+    return nil
+  end
+  local nesting = 0
+  for idx = open_idx + 1, #tokens do
+    local tok = tokens[idx]
+    if tok.kind == 'open' and tok.name == target then
+      nesting = nesting + 1
+    elseif tok.kind == 'close' and tok.name == target then
+      if nesting == 0 then
+        return idx
+      end
+      nesting = nesting - 1
+    end
+  end
+  return nil
+end
+
+--- Whether an element slice should stay intact on one line (text-only or mixed content).
+---@param tokens table[]
+---@param open_idx integer
+---@param close_idx integer
+---@return boolean
+local function is_inline_or_mixed(tokens, open_idx, close_idx)
+  local has_direct_text = false
+  local has_child_tag = false
+  local has_direct_cdata = false
+  local child_depth = 0
+  for idx = open_idx + 1, close_idx - 1 do
+    local tok = tokens[idx]
+    if tok.kind == 'open' then
+      if child_depth == 0 then
+        has_child_tag = true
+      end
+      child_depth = child_depth + 1
+    elseif tok.kind == 'close' then
+      child_depth = math.max(0, child_depth - 1)
+    elseif child_depth == 0 then
+      if tok.kind == 'text' then
+        if tok.raw:find('%S') then
+          has_direct_text = true
+        end
+      elseif tok.kind == 'cdata' then
+        has_direct_cdata = true
+      else
+        has_child_tag = true
+      end
+    end
+  end
+  -- Keep mixed-content elements (direct text + child tags), inline text, and inline CDATA intact.
+  if has_direct_text then
+    return true
+  end
+  if has_direct_cdata and not has_child_tag then
+    return true
+  end
+  return false
+end
+
+--- Concatenate token raw strings for a slice `[from, to]`.
+---@param tokens table[]
+---@param from integer
+---@param to integer
+---@return string
+local function join_tokens(tokens, from, to)
+  local parts = {}
+  for idx = from, to do
+    table.insert(parts, tokens[idx].raw)
+  end
+  return table.concat(parts)
+end
+
+--- Pretty-print and minify an XML string in pure Lua, preserving CDATA and mixed-content text.
 ---@param raw any
 ---@return string formatted
 ---@return string minified
 function M.format_xml(raw)
   local text = tostring(raw):gsub('\r\n', '\n')
-  local compact = vim.trim(text):gsub('>%s+<', '><')
+  local tokens = tokenize_xml(text)
   local out = {}
+  local min_parts = {}
   local depth = 0
   local i = 1
-  local len = #compact
+  local count = #tokens
 
-  while i <= len do
-    local lt = compact:find('<', i, true)
-    if not lt then
-      local tail = vim.trim(compact:sub(i))
-      if tail ~= '' then
-        table.insert(out, ('  '):rep(depth) .. tail)
+  while i <= count do
+    local tok = tokens[i]
+    if tok.kind == 'text' then
+      if tok.raw:find('%S') then
+        table.insert(out, ('  '):rep(depth) .. tok.raw)
+        table.insert(min_parts, tok.raw)
       end
-      break
-    end
-    if lt > i then
-      local chunk = vim.trim(compact:sub(i, lt - 1))
-      if chunk ~= '' then
-        table.insert(out, ('  '):rep(depth) .. chunk)
-      end
-    end
-
-    if compact:sub(lt, lt + 3) == '<!--' then
-      local close = compact:find('-->', lt + 4, true)
-      local stop = close and (close + 2) or len
-      table.insert(out, ('  '):rep(depth) .. compact:sub(lt, stop))
-      i = stop + 1
-    elseif compact:sub(lt, lt + 8) == '<![CDATA[' then
-      local close = compact:find(']]>', lt + 9, true)
-      local stop = close and (close + 2) or len
-      table.insert(out, ('  '):rep(depth) .. compact:sub(lt, stop))
-      i = stop + 1
-    else
-      local gt = compact:find('>', lt, true)
-      if not gt then
-        table.insert(out, ('  '):rep(depth) .. compact:sub(lt))
-        break
-      end
-      local tag = compact:sub(lt, gt)
-      if tag:match('^<%?') or tag:match('^<!') or tag:match('%/>$') then
-        table.insert(out, ('  '):rep(depth) .. tag)
-        i = gt + 1
-      elseif tag:match('^<%/') then
-        depth = math.max(0, depth - 1)
-        table.insert(out, ('  '):rep(depth) .. tag)
-        i = gt + 1
+      i = i + 1
+    elseif tok.kind == 'open' then
+      local close_idx = find_matching_close(tokens, i)
+      if close_idx and is_inline_or_mixed(tokens, i, close_idx) then
+        local slice = join_tokens(tokens, i, close_idx)
+        table.insert(out, ('  '):rep(depth) .. slice)
+        table.insert(min_parts, slice)
+        i = close_idx + 1
       else
-        local tag_name = tag:match('^<([%w_:.-]+)')
-        local next_lt = compact:find('<', gt + 1, true)
-        local close_pat = tag_name and ('</' .. tag_name .. '>') or nil
-        if
-          close_pat
-          and next_lt
-          and compact:sub(next_lt, next_lt + #close_pat - 1) == close_pat
-          and not compact:sub(gt + 1, next_lt - 1):find('\n', 1, true)
-        then
-          local inner = compact:sub(gt + 1, next_lt - 1)
-          table.insert(out, ('  '):rep(depth) .. tag .. inner .. close_pat)
-          i = next_lt + #close_pat
-        else
-          table.insert(out, ('  '):rep(depth) .. tag)
-          depth = depth + 1
-          i = gt + 1
-        end
+        table.insert(out, ('  '):rep(depth) .. tok.raw)
+        table.insert(min_parts, tok.raw)
+        depth = depth + 1
+        i = i + 1
       end
+    elseif tok.kind == 'close' then
+      depth = math.max(0, depth - 1)
+      table.insert(out, ('  '):rep(depth) .. tok.raw)
+      table.insert(min_parts, tok.raw)
+      i = i + 1
+    else
+      table.insert(out, ('  '):rep(depth) .. tok.raw)
+      table.insert(min_parts, tok.raw)
+      i = i + 1
     end
   end
 
-  local formatted = #out > 0 and table.concat(out, '\n') or compact
-  return formatted, compact
+  local formatted = #out > 0 and table.concat(out, '\n') or vim.trim(text)
+  local minified = #min_parts > 0 and table.concat(min_parts) or vim.trim(text)
+  return formatted, minified
 end
 
 --- Actions bound in the cell inspector popup.

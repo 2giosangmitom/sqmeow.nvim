@@ -26,6 +26,7 @@ T['detect_kind recognizes built-in JSON and XML database types only'] = function
   eq(inspector.detect_kind({ declared_type = 'SYS.XMLTYPE' }), 'xml')
 
   eq(inspector.detect_kind({ declared_type = 'text', class = 'text' }), nil)
+  eq(inspector.detect_kind({ declared_type = 'jsonpath', class = 'text' }), nil)
   eq(inspector.detect_kind({ declared_type = 'varchar(255)', class = 'text' }), nil)
   eq(inspector.detect_kind({ declared_type = 'integer', class = 'number' }), nil)
   eq(inspector.detect_kind({ declared_type = 'bytea', class = 'binary' }), nil)
@@ -40,6 +41,7 @@ T['format_json pretty-prints and minifies without external CLI'] = function()
     formatted,
     table.concat({
       '{',
+      '  "b": 1,',
       '  "a": [',
       '    true,',
       '    null,',
@@ -48,12 +50,20 @@ T['format_json pretty-prints and minifies without external CLI'] = function()
       '    },',
       '    [],',
       '    {}',
-      '  ],',
-      '  "b": 1',
+      '  ]',
       '}',
     }, '\n')
   )
-  eq(vim.json.decode(minified), vim.json.decode(raw))
+  eq(minified, raw)
+end
+
+T['format_json preserves 64-bit integers and numeric literals verbatim'] = function()
+  local raw = '{"id":9007199254740993,"price":1.00,"quoted":"a\\"b"}'
+  local formatted, minified, valid = inspector.format_json(raw)
+  eq(valid, true)
+  eq(formatted:find('9007199254740993', 1, true) ~= nil, true)
+  eq(formatted:find('1.00', 1, true) ~= nil, true)
+  eq(minified, raw)
 end
 
 T['format_json falls back to raw text on invalid JSON'] = function()
@@ -81,6 +91,23 @@ T['format_xml indents nested elements, inline text, comments, and self-closing t
     }, '\n')
   )
   eq(minified, raw)
+end
+
+T['format_xml preserves CDATA, mixed-content spacing, and quoted attribute >'] = function()
+  local cdata = '<root><![CDATA[<a> <b>]]></root>'
+  local c_fmt, c_min = inspector.format_xml(cdata)
+  eq(c_fmt, cdata)
+  eq(c_min, cdata)
+
+  local mixed = '<doc><p>Hello <b>world</b> !</p></doc>'
+  local m_fmt, m_min = inspector.format_xml(mixed)
+  eq(m_fmt, '<doc>\n  <p>Hello <b>world</b> !</p>\n</doc>')
+  eq(m_min, mixed)
+
+  local attr = '<root a="x>y"><child/></root>'
+  local a_fmt, a_min = inspector.format_xml(attr)
+  eq(a_fmt, '<root a="x>y">\n  <child/>\n</root>')
+  eq(a_min, attr)
 end
 
 local rpc = require('sqmeow.rpc.client')
