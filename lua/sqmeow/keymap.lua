@@ -117,6 +117,7 @@ M.defaults = {
     { action = 'next_column', lhs = { '<Tab>', ']c' }, desc = 'Next column' },
     { action = 'prev_column', lhs = { '<S-Tab>', '[c' }, desc = 'Previous column' },
     { action = 'detail', lhs = 'K', desc = 'Show row details' },
+    { action = 'inspect_cell', lhs = 'gi', desc = 'Inspect a JSON or XML cell' },
     {
       action = 'structure',
       lhs = 'gK',
@@ -216,6 +217,7 @@ M.defaults = {
 
   -- The row-details popup.
   detail = {
+    { action = 'inspect_cell', lhs = 'gi', desc = 'Inspect a JSON or XML field' },
     {
       action = 'goto_definition',
       lhs = 'gd',
@@ -228,6 +230,14 @@ M.defaults = {
     },
     { action = 'help', lhs = '?', desc = 'Show these mappings' },
     { action = 'close', lhs = { 'q', '<Esc>' }, desc = 'Close row details' },
+  },
+
+  -- The JSON/XML cell inspector popup.
+  inspector = {
+    { action = 'yank', lhs = 'y', desc = 'Yank the formatted cell value' },
+    { action = 'yank_minified', lhs = 'Y', desc = 'Yank the minified cell value' },
+    { action = 'help', lhs = '?', desc = 'Show these mappings' },
+    { action = 'close', lhs = { 'q', '<Esc>' }, desc = 'Close cell inspector' },
   },
 
   -- The WHERE and ORDER BY bar above the result.
@@ -442,6 +452,7 @@ function M.summary()
     'drawer',
     'result',
     'detail',
+    'inspector',
     'relationships',
     'erd',
     'filter',

@@ -104,6 +104,22 @@ end
 --- Actions bound in the row-details popup.
 M.actions = {}
 
+--- Inspect the JSON or XML field under the cursor in a formatted popup.
+function M.actions.inspect_cell()
+  if not (popup and current_columns and line_columns) then
+    return
+  end
+  local winid = popup.winid and vim.api.nvim_win_is_valid(popup.winid) and popup.winid or 0
+  local cursor_line = vim.api.nvim_win_get_cursor(winid)[1]
+  local col_index = line_columns[cursor_line]
+  local col = col_index and current_columns[col_index]
+  if not col then
+    return
+  end
+  local row = current_row
+  require('sqmeow.ui.inspector').open_cell(col, { row = row })
+end
+
 --- Follow an outgoing foreign key (`gd`) from the field under the cursor to its parent row.
 function M.actions.goto_definition()
   follow('outgoing')
@@ -139,10 +155,11 @@ function M.open(row)
     return
   end
 
-  -- Copy key metadata from the result's column definitions.
+  -- Copy key and class metadata from the result's column definitions.
   for index, column in ipairs(columns) do
     local described = call.columns and call.columns[index]
     column.key = described and described.key
+    column.class = described and described.class
   end
 
   M.close()

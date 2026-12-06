@@ -178,6 +178,7 @@ end
 --- Clear state keyed by call id because the new engine reuses those ids.
 function M.on_engine_restart()
   require('sqmeow.ui.drawer').cancel_edits()
+  require('sqmeow.ui.inspector').close()
   require('sqmeow.ui.structure').close()
   require('sqmeow.ui.relationships').close()
   require('sqmeow.core.schema').reset()

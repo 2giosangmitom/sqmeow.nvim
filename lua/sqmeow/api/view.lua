@@ -480,6 +480,7 @@ end
 function M.toggle()
   local layout = require('sqmeow.ui.layout')
   if layout.anything_open() then
+    require('sqmeow.ui.inspector').close()
     require('sqmeow.ui.relationships').close()
     require('sqmeow.ui.drawer').close()
     require('sqmeow.ui.result').close()

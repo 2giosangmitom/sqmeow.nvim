@@ -1547,6 +1547,15 @@ function M.actions.detail()
   require('sqmeow.ui.detail').open(cell.row)
 end
 
+--- Inspect a built-in JSON or XML cell in a formatted, foldable popup.
+function M.actions.inspect_cell()
+  local cell = M.current_cell()
+  if not (cell and cell.row ~= nil) then
+    return
+  end
+  require('sqmeow.ui.inspector').open(cell.row, cell.column)
+end
+
 function M.actions.toggle_float()
   M.toggle_float()
 end
