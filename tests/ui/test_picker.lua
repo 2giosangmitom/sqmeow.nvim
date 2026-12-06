@@ -152,8 +152,13 @@ T['picker.resolve_backend auto-detects snacks, telescope, fzf-lua, and select'] 
 end
 
 T['picker.insert_or_open_sql opens scratch buffer and inserts into SQL buffers'] = function()
-  vim.cmd('enew')
-  vim.bo.filetype = 'text'
+  local win = require('sqmeow.ui.layout').editing_window()
+  local prev_buf = vim.api.nvim_win_get_buf(win)
+  local scratch_text = vim.api.nvim_create_buf(false, true)
+  vim.bo[scratch_text].filetype = 'text'
+  vim.api.nvim_win_set_buf(win, scratch_text)
+  vim.api.nvim_set_current_win(win)
+
   local buf = picker.insert_or_open_sql('SELECT 1;', {
     connection = 'dev',
     dialect = 'postgres',
@@ -171,7 +176,17 @@ T['picker.insert_or_open_sql opens scratch buffer and inserts into SQL buffers']
     relation = 'orders',
   })
   eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { 'SELECT 1;', '', 'SELECT 2;' })
-  vim.api.nvim_buf_delete(buf, { force = true })
+
+  if vim.api.nvim_win_is_valid(win) and vim.api.nvim_buf_is_valid(prev_buf) then
+    vim.api.nvim_win_set_buf(win, prev_buf)
+    vim.api.nvim_set_current_win(win)
+  end
+  if vim.api.nvim_buf_is_valid(buf) then
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end
+  if vim.api.nvim_buf_is_valid(scratch_text) then
+    vim.api.nvim_buf_delete(scratch_text, { force = true })
+  end
 end
 
 T['config.validate validates ui.picker values'] = function()
