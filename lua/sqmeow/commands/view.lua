@@ -53,6 +53,28 @@ M.subcommands = {
       end
     end,
   },
+  find = {
+    desc = 'Fuzzy-search tables and columns in the active schema: `find [schema]`',
+    run = function(args)
+      local started, err = require('sqmeow.api.view').find({
+        schema = args[1],
+      })
+      if not started then
+        notify(err or 'the schema could not be read', vim.log.levels.ERROR)
+      end
+    end,
+  },
+  template = {
+    desc = 'Generate a schema-aware SQL template for a table: `template [table]`',
+    run = function(args)
+      local started, err = require('sqmeow.api.view').template({
+        relation = args[1],
+      })
+      if not started then
+        notify(err or 'the schema could not be read', vim.log.levels.ERROR)
+      end
+    end,
+  },
   toggle = {
     desc = 'Toggle the schema drawer',
     run = function()

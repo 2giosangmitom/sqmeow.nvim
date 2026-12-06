@@ -56,6 +56,8 @@ M.defaults = {
     },
     -- Border style for dialogs.
     border = 'default',
+    -- Picker for `:Sqmeow find`: `'auto'`, `'snacks'`, `'telescope'`, `'fzf-lua'`, or `'select'`.
+    picker = 'auto',
     -- Boolean, or `{ editor = true, result = true, show_connection = true }`.
     winbar = true,
     -- Reopen saved connections and expanded drawer nodes on next drawer open.
@@ -227,6 +229,18 @@ local function validate(user, defaults, path, errors)
       table.insert(errors, ('`%s` must be a %s, got %s'):format(where, type(default), type(value)))
     elseif where == 'ui.drawer.position' and value ~= 'left' and value ~= 'right' then
       table.insert(errors, "`ui.drawer.position` must be 'left' or 'right'")
+    elseif
+      where == 'ui.picker'
+      and value ~= 'auto'
+      and value ~= 'snacks'
+      and value ~= 'telescope'
+      and value ~= 'fzf-lua'
+      and value ~= 'select'
+    then
+      table.insert(
+        errors,
+        "`ui.picker` must be 'auto', 'snacks', 'telescope', 'fzf-lua', or 'select'"
+      )
     end
   end
 end

@@ -353,6 +353,40 @@ function M.diagram(opts)
   return require('sqmeow.ui.erd').open(opts)
 end
 
+--- Fuzzy-search tables and columns in the active schema with a structure preview.
+---
+--- Supports `Snacks.picker`, `telescope.nvim`, `fzf-lua`, and Neovim's built-in
+--- `vim.ui.select` (configured via `ui.picker` in |sqmeow-config|). Actions from
+--- the picker: `<CR>` open SQL preview, `<M-p>` grid peek, `<M-s>` structure,
+--- `<M-e>` ERD, `<M-t>` SQL templates, `<M-y>` yank qualified name, `<M-r>` refresh.
+---@tag sqmeow-find
+---@toc_entry Object search
+---@param opts table|nil `sqmeow.SchemaOpts` plus optional `picker` backend override.
+---@return boolean started False when nothing was requested.
+---@return string|nil err Reason the request could not start.
+---@usage >lua
+---   require('sqmeow.api.view').find()
+---   require('sqmeow.api.view').find({ picker = 'telescope', schema = 'public' })
+--- <
+function M.find(opts)
+  return require('sqmeow.ui.picker').open_find(opts)
+end
+
+--- Generate dialect-quoted SQL templates (`SELECT`, `SELECT` + FK `JOIN`s,
+--- parameterized `INSERT`, PK-scoped `UPDATE`, PK-scoped `DELETE`) from real
+--- table metadata (`T` on a table in the drawer, or `:Sqmeow template [table]`).
+---@tag sqmeow-template
+---@toc_entry SQL templates
+---@param opts sqmeow.SchemaOpts|nil
+---@return boolean started False when nothing was requested.
+---@return string|nil err Reason the request could not start.
+---@usage >lua
+---   require('sqmeow.api.view').template({ relation = 'orders' })
+--- <
+function M.template(opts)
+  return require('sqmeow.ui.picker').open_template(opts)
+end
+
 --- Open the result window (uses `'winfixbuf'` on Neovim 0.11+).
 function M.open()
   require('sqmeow.ui.result').open()

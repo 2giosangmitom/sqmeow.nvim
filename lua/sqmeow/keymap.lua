@@ -62,6 +62,7 @@ M.defaults = {
       lhs = 'gE',
       desc = "Show the schema's entity-relationship diagram, or this table's neighbourhood",
     },
+    { action = 'template', lhs = 'T', desc = 'Generate a SQL template for this table' },
     { action = 'filter_keys', lhs = 'f', desc = 'Show only the Redis keys matching a pattern' },
     { action = 'refresh', lhs = 'r', desc = 'Reload this subtree' },
     { action = 'yank_name', lhs = 'y', desc = 'Yank the qualified name or history command' },
