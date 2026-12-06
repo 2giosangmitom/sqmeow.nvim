@@ -106,7 +106,8 @@ function M.build(tbl, dialect)
     id = 'select',
     name = 'SELECT (explicit columns)',
     desc = ('List all %d column%s'):format(#cols, #cols == 1 and '' or 's'),
-    sql = ('SELECT %s\n%s\nFROM %s%s'):format(top_prefix, sel_cols, qtbl, tail_suffix)
+    sql = ('SELECT %s\n%s\nFROM %s%s')
+      :format(top_prefix, sel_cols, qtbl, tail_suffix)
       :gsub('^SELECT \n', 'SELECT\n'),
   })
 
@@ -144,15 +145,13 @@ function M.build(tbl, dialect)
       id = 'select_join',
       name = ('SELECT + Foreign Key JOINs (%d FK%s)'):format(#fks, #fks == 1 and '' or 's'),
       desc = 'Auto-join referenced parent tables from foreign keys',
-      sql = (
-        ('SELECT %s\n%s\nFROM %s AS t\n%s%s'):format(
-          top_prefix,
-          table.concat(select_lines, ',\n'),
-          qtbl,
-          table.concat(join_lines, '\n'),
-          tail_suffix
-        )
-      ):gsub('^SELECT \n', 'SELECT\n'),
+      sql = (('SELECT %s\n%s\nFROM %s AS t\n%s%s'):format(
+        top_prefix,
+        table.concat(select_lines, ',\n'),
+        qtbl,
+        table.concat(join_lines, '\n'),
+        tail_suffix
+      )):gsub('^SELECT \n', 'SELECT\n'),
     })
   end
 

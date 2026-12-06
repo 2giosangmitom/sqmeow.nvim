@@ -58,11 +58,8 @@ T['templates.build generates SELECT, FK JOIN, INSERT, UPDATE, and DELETE'] = fun
 
   eq(by_id.select_join ~= nil, true)
   eq(
-    by_id.select_join.sql:find(
-      'LEFT JOIN "public"."users" AS r1 ON t."user_id" = r1."id"',
-      1,
-      true
-    ) ~= nil,
+    by_id.select_join.sql:find('LEFT JOIN "public"."users" AS r1 ON t."user_id" = r1."id"', 1, true)
+      ~= nil,
     true
   )
 
