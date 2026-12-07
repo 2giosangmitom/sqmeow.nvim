@@ -104,7 +104,7 @@ end
 --- Actions bound in the row-details popup.
 M.actions = {}
 
---- Inspect the JSON or XML field under the cursor in a formatted popup.
+--- Inspect the field under the cursor.
 function M.actions.inspect_cell()
   if not (popup and current_columns and line_columns) then
     return

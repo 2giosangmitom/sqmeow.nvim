@@ -114,6 +114,7 @@ local rpc = require('sqmeow.rpc.client')
 local state = require('sqmeow.core.state')
 local detail = require('sqmeow.ui.detail')
 local original_request, original_call
+local note_value = '  {\n\t"looks":"like json"\n}  \n'
 
 T['popup'] = MiniTest.new_set({
   hooks = {
@@ -125,6 +126,7 @@ T['popup'] = MiniTest.new_set({
         columns = {
           { name = 'payload', type_name = 'jsonb', class = 'json', nulls = false, numeric = false },
           { name = 'doc', type_name = 'xml', class = 'text', nulls = false, numeric = false },
+          { name = 'title', type_name = 'varchar', class = 'text', nulls = false, numeric = false },
           { name = 'note', type_name = 'text', class = 'text', nulls = false, numeric = false },
         },
       }
@@ -132,7 +134,8 @@ T['popup'] = MiniTest.new_set({
         return {
           { name = 'payload', declared_type = 'jsonb', value = '{"x":1,"y":[2,3]}' },
           { name = 'doc', declared_type = 'xml', value = '<root><a>1</a></root>' },
-          { name = 'note', declared_type = 'text', value = '{"looks":"like json"}' },
+          { name = 'title', declared_type = 'varchar', value = '  A title  ' },
+          { name = 'note', declared_type = 'text', value = note_value },
         }
       end
     end,
@@ -179,19 +182,28 @@ T['popup']['opens XML popup for built-in xml column'] = function()
   })
 end
 
-T['popup']['rejects plain text columns even when content looks like JSON'] = function()
-  local opened = inspector.open(0, 2)
-  eq(opened, false)
-  eq(vim.bo.filetype == 'json', false)
+T['popup']['preserves plain text even when content looks like JSON'] = function()
+  eq(inspector.open(0, 3), true)
+  eq(vim.bo.filetype, '')
+  eq(vim.bo.modifiable, false)
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { '  {', '\t"looks":"like json"', '}  ', '' })
+
+  inspector.actions.yank()
+  eq(vim.fn.getreg('"'), note_value)
+  inspector.actions.yank_minified()
+  eq(vim.fn.getreg('"'), note_value)
 end
 
-T['popup']['rejects NULL cells'] = function()
+T['popup']['shows SQL NULL without JSON formatting'] = function()
   local opened = inspector.open_cell({
     name = 'payload',
     declared_type = 'jsonb',
     is_null = true,
+    value = '',
   })
-  eq(opened, false)
+  eq(opened, true)
+  eq(vim.bo.filetype, '')
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { 'NULL' })
 end
 
 T['popup']['can inspect a JSON field from the row details popup'] = function()
@@ -200,6 +212,14 @@ T['popup']['can inspect a JSON field from the row details popup'] = function()
   detail.actions.inspect_cell()
   eq(vim.bo.filetype, 'json')
   eq(vim.api.nvim_buf_get_lines(0, 0, -1, false)[1], '{')
+end
+
+T['popup']['can inspect a varchar field from the row details popup'] = function()
+  detail.open(0)
+  vim.api.nvim_win_set_cursor(0, { 3, 0 })
+  detail.actions.inspect_cell()
+  eq(vim.bo.filetype, '')
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { '  A title  ' })
 end
 
 return T

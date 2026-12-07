@@ -562,7 +562,7 @@ result
  <Tab>, ]c     Next column
  <S-Tab>, [c   Previous column
  K             Show row details
- gi            Inspect a JSON or XML cell
+ gi            Inspect the cell under the cursor
  gK            Show this column's table structure
  ]r            Show the next statement's result
  [r            Show the previous statement's result
@@ -593,15 +593,15 @@ result
  q             Close the result window
 
 detail
- gi         Inspect a JSON or XML field
+ gi         Inspect the field under the cursor
  gd         Query the parent row referenced by this foreign key field
  gr         Query child rows referencing this field
  ?          Show these mappings
  q, <Esc>   Close row details
 
 inspector
- y          Yank the formatted cell value
- Y          Yank the minified cell value
+ y          Yank the cell value
+ Y          Yank the cell value, minified for JSON or XML
  ?          Show these mappings
  q, <Esc>   Close cell inspector
 

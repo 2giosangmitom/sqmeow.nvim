@@ -1547,7 +1547,7 @@ function M.actions.detail()
   require('sqmeow.ui.detail').open(cell.row)
 end
 
---- Inspect a built-in JSON or XML cell in a formatted, foldable popup.
+--- Inspect the full value of the cell under the cursor.
 function M.actions.inspect_cell()
   local cell = M.current_cell()
   if not (cell and cell.row ~= nil) then

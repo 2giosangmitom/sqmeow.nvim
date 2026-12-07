@@ -1,4 +1,4 @@
---- Read-only cell inspector for built-in JSON and XML database types.
+--- Read-only cell inspector with formatting for JSON and XML.
 
 local M = {}
 
@@ -364,20 +364,20 @@ end
 --- Actions bound in the cell inspector popup.
 M.actions = {}
 
---- Yank the pretty-printed cell value.
+--- Yank the cell value shown in the inspector.
 function M.actions.yank()
   if not current_formatted then
     return
   end
   vim.fn.setreg('"', current_formatted)
   pcall(vim.fn.setreg, '+', current_formatted)
-  utils.notify('yanked formatted ' .. (current_label or 'cell'))
+  utils.notify('yanked ' .. (current_label or 'cell'))
 end
 
---- Yank the minified cell value.
+--- Yank the minified cell value, or the original for plain values.
 function M.actions.yank_minified()
   if not current_minified then
-    return
+    return M.actions.yank()
   end
   vim.fn.setreg('"', current_minified)
   pcall(vim.fn.setreg, '+', current_minified)
@@ -405,25 +405,17 @@ function M.open_cell(column, opts)
   local col_name = column.name or 'cell'
   local type_label = column.declared_type or column.type_name or 'unknown'
 
-  local kind = M.detect_kind(column)
-  if not kind then
-    utils.notify(
-      ("column '%s' (%s) is not a built-in JSON or XML type"):format(col_name, type_label),
-      vim.log.levels.WARN
-    )
-    return false
-  end
-
-  if column.is_null or column.value == nil or column.value == vim.NIL then
-    utils.notify(("cell '%s' is NULL"):format(col_name))
-    return false
-  end
-
+  local is_null = column.is_null or column.value == nil or column.value == vim.NIL
+  local kind = not is_null and M.detect_kind(column) or nil
   local formatted, minified
-  if kind == 'json' then
+  if is_null then
+    formatted = 'NULL'
+  elseif kind == 'json' then
     formatted, minified = M.format_json(column.value)
-  else
+  elseif kind == 'xml' then
     formatted, minified = M.format_xml(column.value)
+  else
+    formatted = tostring(column.value)
   end
 
   local display = formatted:gsub('%z', '^@')
@@ -450,17 +442,19 @@ function M.open_cell(column, opts)
     return false
   end
 
-  pcall(vim.treesitter.start, opened.bufnr, kind)
-  if opened.winid and vim.api.nvim_win_is_valid(opened.winid) then
-    vim.wo[opened.winid].foldenable = true
-    vim.wo[opened.winid].foldlevel = 99
-    vim.wo[opened.winid].foldmethod = 'indent'
+  if kind then
+    pcall(vim.treesitter.start, opened.bufnr, kind)
+    if opened.winid and vim.api.nvim_win_is_valid(opened.winid) then
+      vim.wo[opened.winid].foldenable = true
+      vim.wo[opened.winid].foldlevel = 99
+      vim.wo[opened.winid].foldmethod = 'indent'
+    end
   end
 
   popup = opened
   current_formatted = formatted
   current_minified = minified
-  current_label = ('%s (%s)'):format(col_name, kind:upper())
+  current_label = kind and ('%s (%s)'):format(col_name, kind:upper()) or col_name
   require('sqmeow.keymap').apply('inspector', opened.bufnr, M.actions)
   return true
 end
