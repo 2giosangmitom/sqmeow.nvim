@@ -273,6 +273,28 @@ function M.request(method, args)
   return result
 end
 
+--- Ask the originating connection to format a retained cell.
+---@param call_id integer
+---@param kind 'json'|'xml'
+---@param value string
+---@return integer|nil request_id
+function M.format_cell(call_id, kind, value)
+  if not M.supports('format_cell') then
+    return nil
+  end
+  local request_id = M.next_request_id()
+  if
+    M.request('format_cell', {
+      call_id = call_id,
+      request_id = request_id,
+      kind = kind,
+      value = value,
+    })
+  then
+    return request_id
+  end
+end
+
 --- Calls an engine method without waiting.
 ---@param method string
 ---@param args table|nil

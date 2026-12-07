@@ -66,6 +66,24 @@ query_buffers(T, URL, {
   cap = 'select * from range(2)',
 })
 
+T['cell inspector uses native JSON formatting on the retained value'] = function()
+  local held = db.run([[SELECT '{"label": "it''s data; --", "items": [1, 2]}'::JSON AS payload]])
+  local inspector = require('sqmeow.ui.inspector')
+  local calls_before = #db.events['call:state']
+
+  assert(inspector.open(0, 0))
+  local bufnr = vim.api.nvim_get_current_buf()
+  db.wait('database-formatted JSON', function()
+    return vim.api.nvim_buf_line_count(bufnr) > 1
+  end)
+  inspector.actions.yank_minified()
+  inspector.close()
+
+  eq(vim.fn.getreg('"'), [[{"label":"it's data; --","items":[1,2]}]])
+  eq(require('sqmeow.core.state').call.call_id, held.call_id)
+  eq(#db.events['call:state'], calls_before)
+end
+
 T['cancelled execute never starts a queued write'] = function()
   local outcome = cancelled_write(function()
     local call_id = db.execute('INSERT INTO cancelled_writes VALUES (1)').call_id

@@ -515,6 +515,10 @@ Press `?` in a sqmeow window to see its mappings. `:checkhealth sqmeow`
 reports unknown action names. In row details (`K`), use `y` to yank,
 `/` to search, `gd`/`gr` to follow foreign keys, and `q`/`<Esc>` to close.
 
+`gi` opens a cell from the result grid or row details. When a live
+connection can format JSON or XML, the inspector shows the database's
+formatted value. Otherwise it shows the original value.
+
 `<Plug>` mappings:
   `<Plug>(sqmeow-toggle)`              Toggle drawer and result windows
   `<Plug>(sqmeow-execute)`             Run current buffer
@@ -562,6 +566,7 @@ result
  <Tab>, ]c     Next column
  <S-Tab>, [c   Previous column
  K             Show row details
+ gi            Inspect the cell under the cursor
  gK            Show this column's table structure
  ]r            Show the next statement's result
  [r            Show the previous statement's result
@@ -592,10 +597,17 @@ result
  q             Close the result window
 
 detail
+ gi         Inspect the field under the cursor
  gd         Query the parent row referenced by this foreign key field
  gr         Query child rows referencing this field
  ?          Show these mappings
  q, <Esc>   Close row details
+
+inspector
+ y          Yank the cell value
+ Y          Yank the compact value, or the original
+ ?          Show these mappings
+ q, <Esc>   Close cell inspector
 
 relationships
  <CR>       Browse the other table’s foreign keys
