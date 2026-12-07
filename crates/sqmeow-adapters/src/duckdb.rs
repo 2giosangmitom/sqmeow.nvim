@@ -1044,10 +1044,18 @@ fn result_columns(statement: &Statement<'_>) -> Vec<Column> {
     (0..statement.column_count())
         .map(|index| {
             let name = statement.column_name(index).cloned().unwrap_or_default();
-            let type_name = statement.column_logical_type(index).try_id().map_or_else(
-                |_| "UNKNOWN".to_owned(),
-                |id| format!("{id:?}").to_ascii_uppercase(),
-            );
+            let logical_type = statement.column_logical_type(index);
+            let type_name = if logical_type
+                .get_alias()
+                .is_some_and(|alias| alias.eq_ignore_ascii_case("JSON"))
+            {
+                "JSON".to_owned()
+            } else {
+                logical_type.try_id().map_or_else(
+                    |_| "UNKNOWN".to_owned(),
+                    |id| format!("{id:?}").to_ascii_uppercase(),
+                )
+            };
             Column::new(name, type_name)
         })
         .collect()

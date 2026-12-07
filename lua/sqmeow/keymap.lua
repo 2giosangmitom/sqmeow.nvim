@@ -14,6 +14,10 @@
 --- reports unknown action names. In row details (`K`), use `y` to yank,
 --- `/` to search, `gd`/`gr` to follow foreign keys, and `q`/`<Esc>` to close.
 ---
+--- `gi` opens a cell from the result grid or row details. When a live
+--- connection can format JSON or XML, the inspector shows the database's
+--- formatted value. Otherwise it shows the original value.
+---
 --- `<Plug>` mappings:
 ---   `<Plug>(sqmeow-toggle)`              Toggle drawer and result windows
 ---   `<Plug>(sqmeow-execute)`             Run current buffer
@@ -235,7 +239,7 @@ M.defaults = {
   -- The cell inspector popup.
   inspector = {
     { action = 'yank', lhs = 'y', desc = 'Yank the cell value' },
-    { action = 'yank_minified', lhs = 'Y', desc = 'Yank the cell value, minified for JSON or XML' },
+    { action = 'yank_minified', lhs = 'Y', desc = 'Yank the compact value, or the original' },
     { action = 'help', lhs = '?', desc = 'Show these mappings' },
     { action = 'close', lhs = { 'q', '<Esc>' }, desc = 'Close cell inspector' },
   },

@@ -776,6 +776,7 @@ fn normalized(declared: Option<&str>) -> &'static str {
         "date" => "DATE",
         "time" => "TIME",
         "datetime" | "timestamp" => "DATETIME",
+        "json" => "JSON",
         _ if s.contains("int") => "INTEGER",
         _ if s.contains("char") || s.contains("clob") || s.contains("text") => "TEXT",
         _ if s.contains("blob") => "BLOB",

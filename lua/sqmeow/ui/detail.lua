@@ -116,8 +116,7 @@ function M.actions.inspect_cell()
   if not col then
     return
   end
-  local row = current_row
-  require('sqmeow.ui.inspector').open_cell(col, { row = row })
+  require('sqmeow.ui.inspector').open_cell(col, { row = current_row, call_id = current_call_id })
 end
 
 --- Follow an outgoing foreign key (`gd`) from the field under the cursor to its parent row.

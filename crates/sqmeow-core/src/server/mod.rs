@@ -18,6 +18,7 @@ pub mod connections;
 pub mod edits;
 mod explain;
 pub mod exports;
+mod format_cell;
 pub mod nvim;
 pub mod params;
 pub mod payload;
@@ -85,7 +86,10 @@ impl Core {
             ("adapters", strings(sqmeow_adapters::supported())),
             // Protocol behaviors a client may rely on. `request_id`: `introspect` and
             // `structure` echo the caller's request id in their completion events.
-            ("features", strings(["request_id", "explain"])),
+            (
+                "features",
+                strings(["request_id", "explain", "format_cell"]),
+            ),
         ]))
     }
 
@@ -162,6 +166,7 @@ impl Handler for Core {
             "execute" => core.execute(&args),
             "explain" => core.explain(&args),
             "restore" => core.restore(&args),
+            "format_cell" => core.format_cell(&args),
             "view" => core.view(&args),
             "result_view" => match args.opt_string("mode").as_deref() {
                 None => core.result_view(&args),

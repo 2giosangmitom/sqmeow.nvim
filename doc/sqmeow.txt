@@ -515,6 +515,10 @@ Press `?` in a sqmeow window to see its mappings. `:checkhealth sqmeow`
 reports unknown action names. In row details (`K`), use `y` to yank,
 `/` to search, `gd`/`gr` to follow foreign keys, and `q`/`<Esc>` to close.
 
+`gi` opens a cell from the result grid or row details. When a live
+connection can format JSON or XML, the inspector shows the database's
+formatted value. Otherwise it shows the original value.
+
 `<Plug>` mappings:
   `<Plug>(sqmeow-toggle)`              Toggle drawer and result windows
   `<Plug>(sqmeow-execute)`             Run current buffer
@@ -601,7 +605,7 @@ detail
 
 inspector
  y          Yank the cell value
- Y          Yank the cell value, minified for JSON or XML
+ Y          Yank the compact value, or the original
  ?          Show these mappings
  q, <Esc>   Close cell inspector
 
