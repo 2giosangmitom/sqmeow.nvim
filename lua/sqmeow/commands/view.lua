@@ -54,10 +54,11 @@ M.subcommands = {
     end,
   },
   find = {
-    desc = 'Fuzzy-search tables and columns in the active schema: `find [schema]`',
+    desc = 'Search tables and views: `find [schema] [--columns]`',
     run = function(args)
       local started, err = require('sqmeow.api.view').find({
-        schema = args[1],
+        schema = args[1] ~= '--columns' and args[1] or nil,
+        columns = args[1] == '--columns' or args[2] == '--columns',
       })
       if not started then
         notify(err or 'the schema could not be read', vim.log.levels.ERROR)

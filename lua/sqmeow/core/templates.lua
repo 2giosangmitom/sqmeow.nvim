@@ -4,6 +4,8 @@ local M = {}
 
 local sql = require('sqmeow.core.sql')
 
+local postgres_dialects = { postgres = true, postgresql = true, cockroachdb = true }
+
 --- Parts suitable for `sqmeow.core.sql.qualify()`.
 ---@param schema string|nil
 ---@param relation string
@@ -44,7 +46,7 @@ end
 ---@return string
 local function returning_suffix(dialect)
   local d = (dialect or ''):lower()
-  if d == 'postgres' or d == 'postgresql' or d == 'cockroachdb' or d == 'sqlite' then
+  if postgres_dialects[d] or d == 'sqlite' then
     return '\nRETURNING *;'
   end
   return ';'
@@ -94,26 +96,22 @@ function M.param_kind(type_name, default_kind)
   return 'text'
 end
 
---- Whether a primary-key column has database-generated values and can be omitted from `INSERT`.
+--- Whether the database will supply the value in `INSERT`.
 ---@param col table
 ---@return boolean
-local function is_generated_pk(col)
-  if not col.primary_key then
-    return false
-  end
-  if col.generated == true or col.identity == true or col.auto_increment == true then
-    return true
-  end
-  return type(col.default) == 'string' and vim.trim(col.default) ~= ''
+local function generated_on_insert(col)
+  return col.generated == true
+    or (col.primary_key == true and type(col.default) == 'string' and vim.trim(col.default) ~= '')
 end
 
---- Append a `-- @param` header and return its unique, valid placeholder name.
+--- Append a `-- @param` header and return the SQL expression for its bind value.
 ---@param headers string[]
 ---@param used table<string, boolean>
 ---@param col table
 ---@param default_kind 'text'|'int'|'float'|'bool'
+---@param dialect string
 ---@return string
-local function add_param(headers, used, col, default_kind)
+local function add_param(headers, used, col, default_kind, dialect)
   local base = (col.name or 'param'):gsub('[^%w_]', '_')
   if base == '' then
     base = 'param'
@@ -131,8 +129,23 @@ local function add_param(headers, used, col, default_kind)
     headers,
     ('-- @param %s %s'):format(pname, M.param_kind(col.type_name, default_kind))
   )
-  return pname
+  local placeholder = ':' .. pname
+  if postgres_dialects[dialect] and (col.type_name or ''):lower() == 'uuid' then
+    return ('CAST(%s AS uuid)'):format(placeholder)
+  end
+  return placeholder
 end
+
+local default_values = {
+  postgres = 'DEFAULT VALUES',
+  postgresql = 'DEFAULT VALUES',
+  cockroachdb = 'DEFAULT VALUES',
+  sqlite = 'DEFAULT VALUES',
+  duckdb = 'DEFAULT VALUES',
+  mssql = 'DEFAULT VALUES',
+  mysql = '() VALUES ()',
+  mariadb = '() VALUES ()',
+}
 
 ---@class sqmeow.SqlTemplate
 ---@field id string
@@ -148,9 +161,10 @@ function M.build(tbl, dialect)
   local qtbl = M.qualified_name(dialect, tbl)
   local cols = tbl.columns or {}
   local fks = tbl.foreign_keys or {}
+  local d = (dialect or ''):lower()
 
   local pk_cols = {}
-  local non_pk_cols = {}
+  local update_cols = {}
   local ins_cols = {}
   local all_col_names = {}
   for _, col in ipairs(cols) do
@@ -158,20 +172,19 @@ function M.build(tbl, dialect)
     table.insert(all_col_names, qcol)
     if col.primary_key then
       table.insert(pk_cols, col)
-    else
-      table.insert(non_pk_cols, col)
+    elseif not col.generated then
+      table.insert(update_cols, col)
     end
-    if not is_generated_pk(col) then
+    if not generated_on_insert(col) then
       table.insert(ins_cols, col)
     end
-  end
-  if #ins_cols == 0 then
-    ins_cols = cols
   end
 
   local top_prefix, tail_suffix = limit_clauses(dialect, 100)
   local ret_suffix = returning_suffix(dialect)
-  local alias_kw = (dialect or ''):lower() == 'oracle' and ' ' or ' AS '
+  local alias_kw = d == 'oracle' and ' ' or ' AS '
+  -- A ClickHouse primary key orders storage; duplicate keys are allowed.
+  local has_unique_pk = #pk_cols > 0 and d ~= 'clickhouse'
   local templates = {}
 
   -- 1. Explicit-column SELECT.
@@ -234,9 +247,8 @@ function M.build(tbl, dialect)
   if #ins_cols > 0 then
     local ins_headers, ins_used, ins_names, ins_vals = {}, {}, {}, {}
     for _, col in ipairs(ins_cols) do
-      local pname = add_param(ins_headers, ins_used, col, 'text')
       table.insert(ins_names, '  ' .. sql.quote(dialect, col.name))
-      table.insert(ins_vals, '  :' .. pname)
+      table.insert(ins_vals, '  ' .. add_param(ins_headers, ins_used, col, 'text', d))
     end
     table.insert(templates, {
       id = 'insert',
@@ -250,18 +262,25 @@ function M.build(tbl, dialect)
         ret_suffix
       ),
     })
+  elseif #cols > 0 and default_values[d] then
+    table.insert(templates, {
+      id = 'insert',
+      name = 'INSERT (default values)',
+      desc = 'Let the database supply every column value',
+      sql = ('INSERT INTO %s %s%s'):format(qtbl, default_values[d], ret_suffix),
+    })
   end
 
-  -- 4. PK-scoped UPDATE (only when the table declares a primary key).
-  if #non_pk_cols > 0 and #pk_cols > 0 then
+  -- 4. PK-scoped UPDATE.
+  if #update_cols > 0 and has_unique_pk then
     local upd_headers, upd_used, set_lines, where_lines = {}, {}, {}, {}
-    for _, col in ipairs(non_pk_cols) do
-      local pname = add_param(upd_headers, upd_used, col, 'text')
-      table.insert(set_lines, ('  %s = :%s'):format(sql.quote(dialect, col.name), pname))
+    for _, col in ipairs(update_cols) do
+      local value = add_param(upd_headers, upd_used, col, 'text', d)
+      table.insert(set_lines, ('  %s = %s'):format(sql.quote(dialect, col.name), value))
     end
     for _, col in ipairs(pk_cols) do
-      local pname = add_param(upd_headers, upd_used, col, 'int')
-      table.insert(where_lines, ('%s = :%s'):format(sql.quote(dialect, col.name), pname))
+      local value = add_param(upd_headers, upd_used, col, 'int', d)
+      table.insert(where_lines, ('%s = %s'):format(sql.quote(dialect, col.name), value))
     end
     table.insert(templates, {
       id = 'update',
@@ -277,12 +296,12 @@ function M.build(tbl, dialect)
     })
   end
 
-  -- 5. PK-scoped DELETE (only when the table declares a primary key).
-  if #pk_cols > 0 then
+  -- 5. PK-scoped DELETE.
+  if has_unique_pk then
     local del_headers, del_used, del_where = {}, {}, {}
     for _, col in ipairs(pk_cols) do
-      local pname = add_param(del_headers, del_used, col, 'int')
-      table.insert(del_where, ('%s = :%s'):format(sql.quote(dialect, col.name), pname))
+      local value = add_param(del_headers, del_used, col, 'int', d)
+      table.insert(del_where, ('%s = %s'):format(sql.quote(dialect, col.name), value))
     end
     table.insert(templates, {
       id = 'delete',
@@ -316,6 +335,10 @@ function M.format_preview(tbl)
     end
   end
 
+  local name_width = 0
+  for _, col in ipairs(tbl.columns or {}) do
+    name_width = math.max(name_width, math.min(24, vim.fn.strdisplaywidth(col.name or '')))
+  end
   for _, col in ipairs(tbl.columns or {}) do
     local badges = {}
     if col.primary_key then
@@ -329,7 +352,9 @@ function M.format_preview(tbl)
       table.insert(badges, 'NOT NULL')
     end
     local badge_str = #badges > 0 and ('  [' .. table.concat(badges, ', ') .. ']') or ''
-    table.insert(lines, ('  %-24s %-18s%s'):format(col.name or '', col.type_name or '', badge_str))
+    local name = col.name or ''
+    local padding = string.rep(' ', math.max(2, name_width - vim.fn.strdisplaywidth(name) + 2))
+    table.insert(lines, '  ' .. name .. padding .. (col.type_name or '') .. badge_str)
   end
 
   if tbl.indexes and #tbl.indexes > 0 then

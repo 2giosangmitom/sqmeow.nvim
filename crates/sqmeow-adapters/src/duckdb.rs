@@ -471,6 +471,7 @@ impl Adapter for DuckDbAdapter {
                         type_name: row.get(1)?,
                         nullable: row.get(2)?,
                         primary_key: row.get(3)?,
+                        generated: false,
                         foreign_key: table.zip(column).map(|(table, column)| ForeignKey { table, column }),
                         default: row.get(6)?,
                     })

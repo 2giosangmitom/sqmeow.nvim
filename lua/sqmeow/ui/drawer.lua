@@ -1085,6 +1085,31 @@ function M.actions.diagram()
   end
 end
 
+--- Search relations in the schema under the cursor.
+function M.actions.find()
+  local node = M.current_node()
+  if not node then
+    return
+  end
+  local opts = { conn_id = node.conn_id }
+  if node.kind == 'database' then
+    local opened = opened_database(node)
+    if not opened then
+      return utils.notify('expand the database first', vim.log.levels.WARN)
+    end
+    opts.conn_id = opened.id
+  elseif node.path then
+    opts.schema = node.path[1]
+  end
+  if not opts.conn_id then
+    return
+  end
+  local started, err = require('sqmeow.api.view').find(opts)
+  if not started then
+    utils.notify(err or 'the schema could not be read', vim.log.levels.ERROR)
+  end
+end
+
 --- Open the schema-aware SQL template picker for the table under the cursor.
 function M.actions.template()
   local node = M.current_node()

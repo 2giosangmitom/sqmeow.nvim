@@ -329,6 +329,7 @@ impl Adapter for ClickHouseAdapter {
                 type_name: base_type(&row[1]).to_owned(),
                 nullable: is_nullable(&row[1]),
                 primary_key: row[3] == "1",
+                generated: false,
                 foreign_key: None,
                 default: (!row[2].is_empty()).then(|| row[2].clone()),
             })

@@ -112,6 +112,39 @@ T['table definition keeps identity, generated columns and the partition key'] = 
   db.run('drop table public.sqmeow_ddl')
 end
 
+T['SQL templates bind UUID keys and skip generated columns'] = function()
+  db.run('drop table if exists public.sqmeow_templates')
+  db.run([[
+    create table public.sqmeow_templates (
+      id bigint generated always as identity,
+      token uuid,
+      qty integer not null,
+      doubled integer generated always as (qty * 2) stored,
+      primary key (id, token)
+    )
+  ]])
+  MiniTest.finally(function()
+    db.run('drop table public.sqmeow_templates')
+  end)
+  local structure = db.structure('public', 'sqmeow_templates')
+  eq(structure.error, nil, structure.error)
+  eq(structure.columns[1].generated, true)
+  eq(structure.columns[4].generated, true)
+
+  local by_id = {}
+  for _, template in ipairs(require('sqmeow.core.templates').build(structure, 'postgres')) do
+    by_id[template.id] = template.sql
+  end
+  local token = '00000000-0000-0000-0000-000000000042'
+  local inserted = db.run(by_id.insert, { parameters = { token = token, qty = '2' } })
+  local id = inserted.cells[1][1].value
+  cell_is(inserted, 1, 4, 'integer', '4')
+  local updated = db.run(by_id.update, { parameters = { id = id, token = token, qty = '3' } })
+  cell_is(updated, 1, 4, 'integer', '6')
+  db.run(by_id.delete, { parameters = { id = id, token = token } })
+  eq(db.run('select * from public.sqmeow_templates').count, 0)
+end
+
 T['cancellation after insert preserves success and reuse'] = function()
   db.run('drop table if exists audit_late_cancel')
   db.run('create table audit_late_cancel (id int)')

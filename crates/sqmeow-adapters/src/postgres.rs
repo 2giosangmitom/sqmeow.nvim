@@ -1116,7 +1116,8 @@ impl Adapter for PostgresAdapter {
                     coalesce(i.indisprimary, false) as primary_key,
                     f.table_name as references_table,
                     f.column_name as references_column,
-                    pg_get_expr(d.adbin, d.adrelid) as default_value
+                    pg_get_expr(d.adbin, d.adrelid) as default_value,
+                    (a.attidentity::text <> '' or a.attgenerated::text <> '') as generated
              from pg_attribute a
              join pg_class c on c.oid = a.attrelid
              join pg_namespace n on n.oid = c.relnamespace
@@ -1153,6 +1154,7 @@ impl Adapter for PostgresAdapter {
                     type_name: row.try_get::<_, String>("type_name").ok()?,
                     nullable: row.try_get::<_, bool>("nullable").unwrap_or(true),
                     primary_key: row.try_get::<_, bool>("primary_key").unwrap_or(false),
+                    generated: row.try_get::<_, bool>("generated").unwrap_or(false),
                     foreign_key: native::foreign_key(row),
                     default: row
                         .try_get::<_, Option<String>>("default_value")

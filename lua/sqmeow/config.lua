@@ -56,7 +56,7 @@ M.defaults = {
     },
     -- Border style for dialogs.
     border = 'default',
-    -- Picker for `:Sqmeow find`: `'auto'`, `'snacks'`, `'telescope'`, `'fzf-lua'`, or `'select'`.
+    -- Picker for object search and SQL templates: `'auto'`, `'snacks'`, `'telescope'`, `'fzf-lua'`, or `'select'`.
     picker = 'auto',
     -- Boolean, or `{ editor = true, result = true, show_connection = true }`.
     winbar = true,

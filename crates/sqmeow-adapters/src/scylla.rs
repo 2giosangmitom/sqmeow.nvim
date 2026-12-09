@@ -456,6 +456,7 @@ impl Adapter for ScyllaAdapter {
                     type_name,
                     nullable: !primary_key,
                     primary_key,
+                    generated: false,
                     foreign_key: None,
                     default: None,
                 }

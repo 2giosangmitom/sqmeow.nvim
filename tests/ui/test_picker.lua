@@ -3,6 +3,7 @@
 local MiniTest = require('mini.test')
 
 local eq = MiniTest.expect.equality
+local helpers = require('tests.ui.helpers')
 local templates = require('sqmeow.core.templates')
 local picker = require('sqmeow.ui.picker')
 
@@ -145,6 +146,35 @@ T['templates.build keeps non-generated PKs in INSERT and omits UPDATE/DELETE wit
   eq(vim.tbl_contains(no_pk_ids, 'delete'), false)
 end
 
+T['templates.build omits row-scoped writes for a ClickHouse sorting key'] = function()
+  local ids = vim.tbl_map(
+    function(item)
+      return item.id
+    end,
+    templates.build({
+      schema = 'default',
+      relation = 'events',
+      columns = {
+        { name = 'id', type_name = 'Int64', primary_key = true },
+        { name = 'payload', type_name = 'String', primary_key = false },
+      },
+      indexes = { { primary = true, unique = false, columns = { 'id' } } },
+    }, 'clickhouse')
+  )
+  eq(ids, { 'select', 'insert' })
+end
+
+T['templates.build inserts defaults when all columns are generated'] = function()
+  local built = templates.build({
+    schema = 'public',
+    relation = 'sequence_rows',
+    columns = {
+      { name = 'id', type_name = 'bigint', primary_key = true, generated = true },
+    },
+  }, 'postgres')
+  eq(built[2].sql, 'INSERT INTO "public"."sequence_rows" DEFAULT VALUES\nRETURNING *;')
+end
+
 T['templates.build sanitizes digit-leading and colliding parameter names'] = function()
   local tricky = {
     schema = 'public',
@@ -187,19 +217,24 @@ T['templates.format_preview includes columns, case-exact FK badges, and indexes'
   eq(table.concat(lines, '\n'):find('[INDEX] items_owner_idx (OwnerID)', 1, true) ~= nil, true)
 end
 
-T['picker.build_items lists tables, views, and qualified columns'] = function()
+T['picker.build_items separates relations from columns'] = function()
   local items = picker.build_items(sample_schema)
-  eq(#items, 7)
+  eq(#items, 2)
   eq(items[1].kind, 'table')
   eq(items[1].label, 'orders')
   eq(items[1].qualified, '"public"."orders"')
-  eq(items[2].kind, 'column')
-  eq(items[2].label, 'orders.id')
-  eq(items[2].qualified, '"public"."orders"."id"')
-  eq(items[2].sub, 'int4')
-  eq(items[6].kind, 'view')
-  eq(items[6].label, 'active_orders')
-  eq(items[7].qualified, '"public"."active_orders"."id"')
+  eq(items[2].kind, 'view')
+  eq(items[2].label, 'active_orders')
+  local columns = picker.build_items(sample_schema, true, items[1].table)
+  eq(#columns, 4)
+  eq(columns[1].kind, 'column')
+  eq(columns[1].label, 'id')
+  eq(columns[1].qualified, '"public"."orders"."id"')
+  eq(columns[1].sub, 'int4')
+  local all = picker.build_items(sample_schema, true)
+  eq(#all, 5)
+  eq(all[1].label, 'orders.id')
+  eq(all[5].qualified, '"public"."active_orders"."id"')
 end
 
 T['picker.resolve_backend auto-detects snacks, telescope, fzf-lua, and select'] = function()
@@ -240,13 +275,111 @@ T['picker.resolve_backend auto-detects snacks, telescope, fzf-lua, and select'] 
   end
 end
 
-T['picker.insert_or_open_sql isolates different connections and conflicting @param headers'] = function()
+T['fzf picker drills into columns, returns to relations, and reuses loaded structure'] = function()
+  local catalog = vim.deepcopy(sample_schema)
+  for _, tbl in ipairs(catalog.tables) do
+    tbl.columns = nil
+    tbl.indexes = nil
+    tbl.foreign_keys = nil
+  end
+  local collected, loaded = 0, 0
+  local schema = require('sqmeow.core.schema')
+  helpers.stub(schema, 'collect', function(_, callback, catalog_only)
+    eq(catalog_only, true)
+    collected = collected + 1
+    callback(catalog)
+    return true
+  end)
+  helpers.stub(schema, 'load_structure', function(conn_id, tbl, done)
+    eq(conn_id, 1)
+    loaded = loaded + 1
+    tbl.columns = vim.deepcopy(sample_table.columns)
+    tbl.indexes = vim.deepcopy(sample_table.indexes)
+    tbl.foreign_keys = vim.deepcopy(sample_table.foreign_keys)
+    done(nil)
+  end)
+  local calls = {}
+  helpers.stub(package.loaded, 'fzf-lua', {
+    fzf_exec = function(lines, opts)
+      calls[#calls + 1] = { lines = lines, opts = opts }
+    end,
+  })
+  helpers.stub(vim.ui, 'select', function()
+    error('unexpected fallback')
+  end)
+  local function wait_call(n)
+    helpers.wait_for('fzf picker should open', function()
+      return #calls >= n
+    end)
+    return calls[n]
+  end
+  assert(picker.open_find({ picker = 'fzf-lua' }))
+  local relations = wait_call(1)
+  eq(#relations.lines, 2)
+  eq(loaded, 0)
+  relations.opts.actions['ctrl-l'].fn({ relations.lines[1] })
+  local columns = wait_call(2)
+  eq(#columns.lines, 4)
+  eq(columns.lines[1]:find('orders', 1, true), nil)
+  eq(loaded, 1)
+  columns.opts.actions['alt-h'].fn({ columns.lines[1] })
+  relations = wait_call(3)
+  eq(#relations.lines, 2)
+  relations.opts.actions['alt-t'].fn({ relations.lines[1] })
+  local sql = wait_call(4)
+  eq(#sql.lines, 5)
+  eq(sql.opts.prompt, 'SQL Template [orders]> ')
+  eq(collected, 1)
+  eq(loaded, 1)
+end
+
+T['fzf all-column search respects configured action keys'] = function()
+  local cfg = require('sqmeow.config').get()
+  helpers.stub(cfg, 'keymaps', { picker = { back = '<C-b>', open_templates = false } })
+  helpers.stub(require('sqmeow.core.schema'), 'collect', function(_, callback, catalog_only)
+    eq(catalog_only, false)
+    callback(vim.deepcopy(sample_schema))
+    return true
+  end)
+  local found
+  helpers.stub(package.loaded, 'fzf-lua', {
+    fzf_exec = function(lines, opts)
+      found = { lines = lines, opts = opts }
+    end,
+  })
+  assert(picker.open_find({ picker = 'fzf-lua', columns = true }))
+  helpers.wait_for('column picker should open', function()
+    return found ~= nil
+  end)
+  eq(#found.lines, 5)
+  eq(found.lines[1]:find('orders.id', 1, true) ~= nil, true)
+  eq(found.opts.actions['ctrl-b'] ~= nil, true)
+  eq(found.opts.actions['alt-h'], nil)
+  eq(found.opts.actions['alt-t'], nil)
+end
+
+T['picker reuses only an empty SQL buffer pinned to the target connection'] = function()
   local win = require('sqmeow.ui.layout').editing_window()
   local prev_buf = vim.api.nvim_win_get_buf(win)
-  local scratch_text = vim.api.nvim_create_buf(false, true)
-  vim.bo[scratch_text].filetype = 'text'
-  vim.api.nvim_win_set_buf(win, scratch_text)
-  vim.api.nvim_set_current_win(win)
+  local buf = vim.api.nvim_create_buf(false, false)
+  local hidden = vim.o.hidden
+  local opened = {}
+  local split
+  MiniTest.finally(function()
+    vim.o.hidden = hidden
+    if split and split ~= win then
+      vim.api.nvim_win_close(split, true)
+    end
+    vim.bo[buf].modified = false
+    vim.api.nvim_win_set_buf(win, prev_buf)
+    vim.api.nvim_buf_delete(buf, { force = true })
+    for _, scratch in ipairs(opened) do
+      vim.api.nvim_buf_delete(scratch, { force = true })
+    end
+  end)
+  vim.bo[buf].filetype = 'sql'
+  vim.b[buf].sqmeow_connection = 'dev'
+  vim.api.nvim_win_set_buf(win, buf)
 
   local buf1 = picker.insert_or_open_sql('-- @param id int\nDELETE FROM orders WHERE id = :id;', {
     connection = 'dev',
@@ -255,43 +388,128 @@ T['picker.insert_or_open_sql isolates different connections and conflicting @par
     schema = 'public',
     label = 'Template',
   })
-  eq(vim.bo[buf1].filetype, 'sql')
-  eq(vim.b[buf1].sqmeow_connection, 'dev')
+  eq(buf1, buf)
 
-  -- Plain SELECT on the same connection reuses the buffer.
-  local same_buf = picker.insert_or_open_sql('SELECT 2;', {
+  local original = { 'SELECT', '', '  1;' }
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, original)
+  vim.api.nvim_win_set_cursor(win, { 2, 0 })
+  vim.o.hidden = false
+  local buf2
+  buf2, split = picker.insert_or_open_sql('SELECT 2;', {
     connection = 'dev',
     dialect = 'postgres',
     relation = 'orders',
   })
-  eq(same_buf, buf1)
+  eq(buf2 ~= buf, true)
+  opened[#opened + 1] = buf2
+  eq(split ~= win, true)
+  eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), original)
+  eq(vim.b[buf2].sqmeow_connection, 'dev')
 
-  -- Another parameterized template opens a fresh buffer to avoid duplicate -- @param headers.
-  local buf2 = picker.insert_or_open_sql('-- @param id int\nDELETE FROM orders WHERE id = :id;', {
-    connection = 'dev',
-    dialect = 'postgres',
-    relation = 'orders',
-  })
-  eq(buf2 ~= buf1, true)
-
-  -- A template for a different connection opens a fresh buffer bound to that connection.
+  vim.api.nvim_buf_set_lines(buf2, 0, -1, false, { '' })
   local buf3 = picker.insert_or_open_sql('SELECT 3;', {
     connection = 'prod',
     dialect = 'postgres',
     relation = 'orders',
   })
   eq(buf3 ~= buf2, true)
+  opened[#opened + 1] = buf3
   eq(vim.b[buf3].sqmeow_connection, 'prod')
+end
 
-  if vim.api.nvim_win_is_valid(win) and vim.api.nvim_buf_is_valid(prev_buf) then
-    vim.api.nvim_win_set_buf(win, prev_buf)
-    vim.api.nvim_set_current_win(win)
-  end
-  for _, b in ipairs({ buf1, buf2, buf3, scratch_text }) do
-    if vim.api.nvim_buf_is_valid(b) then
-      vim.api.nvim_buf_delete(b, { force = true })
+T['a template selected from another connection runs there from an unbound editor'] = function()
+  local connection = require('sqmeow.api.connection')
+  local query = require('sqmeow.api.query')
+  local state = require('sqmeow.core.state')
+  local old_current = state.current
+  local dev = helpers.connect('sqlite::memory:', { name = 'picker-dev' })
+  local prod = helpers.connect('sqlite::memory:', { name = 'picker-prod' })
+  MiniTest.finally(function()
+    require('sqmeow.ui.result').close()
+    connection.disconnect(dev)
+    connection.disconnect(prod)
+    if old_current then
+      connection.use(old_current)
     end
+  end)
+  for _, id in ipairs({ dev, prod }) do
+    eq(
+      helpers.run('CREATE TABLE orders(id INTEGER PRIMARY KEY); INSERT INTO orders VALUES (1)', {
+        conn_id = id,
+        history = false,
+      }).state,
+      'done'
+    )
   end
+
+  local win = require('sqmeow.ui.layout').editing_window()
+  local original = vim.api.nvim_win_get_buf(win)
+  local buf = helpers.temp_buf()
+  local scratch
+  MiniTest.finally(function()
+    vim.api.nvim_win_set_buf(win, original)
+    if scratch and scratch ~= buf then
+      vim.api.nvim_buf_delete(scratch, { force = true })
+    end
+  end)
+  vim.bo[buf].filetype = 'sql'
+  vim.api.nvim_win_set_buf(win, buf)
+  connection.use(prod)
+
+  helpers.stub(vim.ui, 'select', function(items, _, choose)
+    choose(vim.iter(items):find(function(item)
+      return item.id == 'delete'
+    end))
+    scratch = vim.api.nvim_win_get_buf(win)
+  end)
+  helpers.stub(vim.ui, 'input', function(_, reply)
+    reply('1')
+  end)
+  assert(
+    require('sqmeow.api.view').template({ conn_id = dev, relation = 'orders', picker = 'select' })
+  )
+  helpers.wait_for('the DELETE template should open', function()
+    return scratch ~= nil
+  end)
+  eq(scratch ~= buf, true)
+  eq(vim.b[scratch].sqmeow_connection, 'picker-dev')
+  eq(vim.b[buf].sqmeow_connection, nil)
+  local previous_call = state.call.call_id
+  query.execute_buffer()
+  helpers.wait_for('the generated DELETE should finish', function()
+    return state.call.call_id ~= previous_call and state.call.state == 'done'
+  end)
+  eq(state.call.conn_id, dev)
+  eq(helpers.run('SELECT * FROM orders', { conn_id = dev, history = false }).rows, 0)
+  eq(helpers.run('SELECT * FROM orders', { conn_id = prod, history = false }).rows, 1)
+end
+
+T['the object picker opens an ERD for a view'] = function()
+  local erd = require('sqmeow.ui.erd')
+  local id = helpers.connect('sqlite::memory:', { name = 'picker-view' })
+  MiniTest.finally(function()
+    erd.close()
+    require('sqmeow.ui.result').close()
+    require('sqmeow.api.connection').disconnect(id)
+  end)
+  eq(
+    helpers.run('CREATE VIEW orders AS SELECT 1 AS id', { conn_id = id, history = false }).state,
+    'done'
+  )
+  helpers.stub(vim.ui, 'select', function(items, _, choose)
+    choose(vim.iter(items):find(function(item)
+      return item.kind == 'view' or item.label == 'Open ERD'
+    end))
+  end)
+  assert(require('sqmeow.api.view').find({ conn_id = id, picker = 'select' }))
+  helpers.wait_for('the selected view should be drawn', function()
+    local view = erd.state()
+    return view ~= nil and view.drawing ~= nil
+  end)
+  local relations = erd.state().drawing.schema.tables
+  eq(#relations, 1)
+  eq(relations[1].relation, 'orders')
+  eq(relations[1].kind, 'view')
 end
 
 T['config.validate validates ui.picker values'] = function()
