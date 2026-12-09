@@ -315,10 +315,26 @@ T['fzf picker drills into columns, returns to relations, and reuses loaded struc
   end
   assert(picker.open_find({ picker = 'fzf-lua' }))
   local relations = wait_call(1)
+  local buf = vim.api.nvim_create_buf(false, true)
+  MiniTest.finally(function()
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+  relations.opts.winopts.on_create({ bufnr = buf })
+  local terminal_maps = {}
+  for _, map in ipairs(vim.api.nvim_buf_get_keymap(buf, 't')) do
+    terminal_maps[map.lhs] = map.rhs
+  end
+  eq(terminal_maps['<C-L>'] or terminal_maps['<C-l>'], '<C-L>')
   eq(#relations.lines, 2)
   eq(loaded, 0)
   relations.opts.actions['ctrl-l'].fn({ relations.lines[1] })
   local columns = wait_call(2)
+  columns.opts.winopts.on_create({ bufnr = buf })
+  local back_map = vim.api.nvim_buf_call(buf, function()
+    return vim.fn.maparg('<M-h>', 't', false, true)
+  end)
+  eq(back_map.buffer, 1)
+  eq(back_map.rhs, '<M-h>')
   eq(#columns.lines, 4)
   eq(columns.lines[1]:find('orders', 1, true), nil)
   eq(loaded, 1)

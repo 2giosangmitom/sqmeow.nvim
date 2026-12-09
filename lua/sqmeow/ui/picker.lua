@@ -511,10 +511,12 @@ local function open_fzf_lua(spec)
   end
 
   local actions = { enter = { fn = function() end, header = false } }
+  local action_keys = {}
   for _, entry in ipairs(mappings(spec.actions)) do
     for _, lhs in ipairs(entry.lhs) do
       local key = fzf_key(lhs)
       if key then
+        action_keys[#action_keys + 1] = lhs
         actions[key] = {
           desc = entry.desc,
           header = (entry.action == 'columns' or entry.action == 'back') and entry.desc or false,
@@ -528,11 +530,24 @@ local function open_fzf_lua(spec)
       end
     end
   end
+  local on_create = vim.tbl_get(fzf, 'config', 'globals', 'winopts', 'on_create')
   fzf.fzf_exec(lines, {
     prompt = spec.title .. '> ',
     fzf_opts = { ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
     previewer = previewer_class,
     actions = actions,
+    winopts = {
+      on_create = function(event)
+        if type(on_create) == 'function' then
+          on_create(event)
+        end
+        local buf = event and event.bufnr or vim.api.nvim_get_current_buf()
+        -- Terminal mappings (including Neovim's default Alt-h) must not intercept fzf actions.
+        for _, lhs in ipairs(action_keys) do
+          vim.keymap.set('t', lhs, lhs, { buffer = buf, nowait = true, remap = false })
+        end
+      end,
+    },
   })
 end
 
