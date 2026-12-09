@@ -290,14 +290,34 @@ T['fzf picker drills into columns, returns to relations, and reuses loaded struc
     callback(catalog)
     return true
   end)
+  local finish_load
   helpers.stub(schema, 'load_structure', function(conn_id, tbl, done)
     eq(conn_id, 1)
     loaded = loaded + 1
-    tbl.columns = vim.deepcopy(sample_table.columns)
-    tbl.indexes = vim.deepcopy(sample_table.indexes)
-    tbl.foreign_keys = vim.deepcopy(sample_table.foreign_keys)
-    done(nil)
+    finish_load = function(err)
+      if not err then
+        tbl.columns = vim.deepcopy(sample_table.columns)
+        tbl.indexes = vim.deepcopy(sample_table.indexes)
+        tbl.foreign_keys = vim.deepcopy(sample_table.foreign_keys)
+      end
+      done(err)
+    end
   end)
+  local prompt
+  helpers.stub(package.loaded, 'fzf-lua.shell', {
+    stringify_data = function(fn)
+      prompt = fn
+      return 'prompt-command'
+    end,
+  })
+  helpers.stub(package.loaded, 'fzf-lua.utils', {
+    fzf_version = function()
+      return { 0, 75, 0 }
+    end,
+    has = function()
+      return true
+    end,
+  })
   local calls = {}
   helpers.stub(package.loaded, 'fzf-lua', {
     fzf_exec = function(lines, opts)
@@ -315,6 +335,24 @@ T['fzf picker drills into columns, returns to relations, and reuses loaded struc
   end
   assert(picker.open_find({ picker = 'fzf-lua' }))
   local relations = wait_call(1)
+  local function reload()
+    local lines, finished = {}, false
+    relations.lines(function(line)
+      if line then
+        lines[#lines + 1] = line
+      else
+        finished = true
+      end
+    end)
+    return lines,
+      function()
+        helpers.wait_for('fzf reload should finish', function()
+          return finished
+        end)
+        eq(#calls, 1)
+        return lines
+      end
+  end
   local buf = vim.api.nvim_create_buf(false, true)
   MiniTest.finally(function()
     vim.api.nvim_buf_delete(buf, { force = true })
@@ -325,28 +363,61 @@ T['fzf picker drills into columns, returns to relations, and reuses loaded struc
     terminal_maps[map.lhs] = map.rhs
   end
   eq(terminal_maps['<C-L>'] or terminal_maps['<C-l>'], '<C-L>')
-  eq(#relations.lines, 2)
-  eq(loaded, 0)
-  relations.opts.actions['ctrl-l'].fn({ relations.lines[1] })
-  local columns = wait_call(2)
-  columns.opts.winopts.on_create({ bufnr = buf })
   local back_map = vim.api.nvim_buf_call(buf, function()
     return vim.fn.maparg('<M-h>', 't', false, true)
   end)
   eq(back_map.buffer, 1)
   eq(back_map.rhs, '<M-h>')
-  eq(#columns.lines, 4)
-  eq(columns.lines[1]:find('orders', 1, true), nil)
+  local actions = relations.opts.actions
+  eq(actions['ctrl-l'].reload, true)
+  eq(actions['alt-h'].reload, true)
+  eq(actions['ctrl-l'].postfix, 'clear-query')
+  eq(relations.opts.keymap.fzf.load, 'transform-prompt:prompt-command')
+  local _, wait_reload = reload()
+  local relation_lines = wait_reload()
+  eq(#relation_lines, 2)
+  eq(prompt(), 'Tables & Views [dev]> ')
+  eq(loaded, 0)
+
+  actions['ctrl-l'].fn({})
+  _, wait_reload = reload()
+  eq(wait_reload(), relation_lines)
+  eq(loaded, 0)
+
+  actions['ctrl-l'].fn({ relation_lines[1] })
+  local column_lines
+  column_lines, wait_reload = reload()
+  eq(#column_lines, 0)
+  finish_load('could not load structure')
+  eq(wait_reload(), relation_lines)
+  eq(prompt(), 'Tables & Views [dev]> ')
   eq(loaded, 1)
-  columns.opts.actions['alt-h'].fn({ columns.lines[1] })
-  relations = wait_call(3)
-  eq(#relations.lines, 2)
-  relations.opts.actions['alt-t'].fn({ relations.lines[1] })
-  local sql = wait_call(4)
+
+  actions['ctrl-l'].fn({ relation_lines[1] })
+  column_lines, wait_reload = reload()
+  eq(#column_lines, 0)
+  finish_load()
+  eq(#wait_reload(), 4)
+  eq(column_lines[1]:find('orders', 1, true), nil)
+  eq(prompt(), 'Columns [orders]> ')
+  eq(loaded, 2)
+  actions['alt-h'].fn({ column_lines[1] })
+  _, wait_reload = reload()
+  eq(wait_reload(), relation_lines)
+  eq(prompt(), 'Tables & Views [dev]> ')
+
+  actions['ctrl-l'].fn({ relation_lines[1] })
+  _, wait_reload = reload()
+  eq(wait_reload(), column_lines)
+  actions['alt-h'].fn({ column_lines[1] })
+  _, wait_reload = reload()
+  eq(wait_reload(), relation_lines)
+  actions['alt-t'].fn({ relation_lines[1] })
+  local sql = wait_call(2)
   eq(#sql.lines, 5)
   eq(sql.opts.prompt, 'SQL Template [orders]> ')
   eq(collected, 1)
-  eq(loaded, 1)
+  eq(loaded, 2)
 end
 
 T['fzf all-column search respects configured action keys'] = function()
@@ -358,6 +429,8 @@ T['fzf all-column search respects configured action keys'] = function()
     return true
   end)
   local found
+  helpers.stub(package.loaded, 'fzf-lua.shell', {})
+  helpers.stub(package.loaded, 'fzf-lua.utils', {})
   helpers.stub(package.loaded, 'fzf-lua', {
     fzf_exec = function(lines, opts)
       found = { lines = lines, opts = opts }
@@ -367,11 +440,29 @@ T['fzf all-column search respects configured action keys'] = function()
   helpers.wait_for('column picker should open', function()
     return found ~= nil
   end)
-  eq(#found.lines, 5)
-  eq(found.lines[1]:find('orders.id', 1, true) ~= nil, true)
+  local function contents()
+    local lines = {}
+    found.lines(function(line)
+      if line then
+        lines[#lines + 1] = line
+      end
+    end)
+    return lines
+  end
+  local lines = contents()
+  eq(found.opts.fzf_opts['--header-lines'], 1)
+  eq(#lines, 6)
+  eq(lines[1], '0\tColumns [public]')
+  eq(lines[2]:find('orders.id', 1, true) ~= nil, true)
   eq(found.opts.actions['ctrl-b'] ~= nil, true)
   eq(found.opts.actions['alt-h'], nil)
   eq(found.opts.actions['alt-t'], nil)
+  local original = found
+  found.opts.actions['ctrl-b'].fn({ lines[2] })
+  lines = contents()
+  eq(found, original)
+  eq(#lines, 3)
+  eq(lines[1], '0\tTables & Views [dev]')
 end
 
 T['picker reuses only an empty SQL buffer pinned to the target connection'] = function()

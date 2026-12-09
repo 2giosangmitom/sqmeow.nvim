@@ -247,7 +247,7 @@ end
 --- Shared action dispatchers used by every picker backend.
 ---@param schema sqmeow.Schema
 ---@param find_opts table|nil
----@return table<string, fun(item: sqmeow.PickerItem|nil)>
+---@return table<string, fun(item: sqmeow.PickerItem|nil, replace_page?: function)>
 local function make_actions(schema, find_opts, load, backend)
   return {
     open_sql = function(item)
@@ -479,14 +479,77 @@ end
 
 local function open_fzf_lua(spec)
   local fzf = require('fzf-lua')
-  local lines = {}
-  for idx, item in ipairs(spec.items) do
-    lines[idx] = ('%d\t%s'):format(idx, display(item))
+  local navigable = spec.actions.columns ~= nil or spec.actions.back ~= nil
+  local items, ids = {}, {}
+  local function lines()
+    local result = {}
+    for index, item in ipairs(spec.items) do
+      local idx = index
+      if navigable then
+        local key = item.kind .. ':' .. item.qualified
+        idx = ids[key] or (#items + 1)
+        ids[key] = idx
+      end
+      items[idx] = item
+      result[#result + 1] = ('%d\t%s'):format(idx, display(item))
+    end
+    return result
   end
 
   local function resolve_entry(entry_str)
     local idx = type(entry_str) == 'string' and tonumber(entry_str:match('^(%d+)\t'))
-    return idx and spec.items[idx] or nil
+    return idx and items[idx] or nil
+  end
+
+  ---@type string[]|fun(emit: fun(line: string|nil))
+  local contents = lines()
+  local prompt = spec.title .. '> '
+  local fzf_opts = { ['--delimiter'] = '\t', ['--with-nth'] = '2..' }
+  local keymap
+  local pending
+  if navigable then
+    -- Keep a single fzf process alive while replacing the relation or column list.
+    local shell_ok, shell = pcall(require, 'fzf-lua.shell')
+    local utils_ok, fzf_utils = pcall(require, 'fzf-lua.utils')
+    local bin = vim.tbl_get(fzf, 'config', 'globals', 'fzf_bin') or 'fzf'
+    local dynamic_prompt = shell_ok
+      and type(shell.stringify_data) == 'function'
+      and not vim.fs.basename(bin):match('^sk')
+      and utils_ok
+      and type(fzf_utils.fzf_version) == 'function'
+      and type(fzf_utils.has) == 'function'
+    if dynamic_prompt then
+      local version = fzf_utils.fzf_version({ fzf_bin = vim.fn.expand(bin) })
+      dynamic_prompt = fzf_utils.has({ __FZF_VERSION = version }, 'fzf', { 0, 45 })
+    end
+    if dynamic_prompt then
+      local command = shell.stringify_data(function()
+        return spec.title .. '> '
+      end, {})
+      keymap = { fzf = { load = 'transform-prompt:' .. command } }
+    else
+      prompt = 'Find> '
+      fzf_opts['--header-lines'] = 1
+    end
+    contents = function(emit)
+      local function render(next_spec)
+        spec = next_spec or spec
+        if not dynamic_prompt then
+          emit('0\t' .. spec.title)
+        end
+        for _, line in ipairs(lines()) do
+          emit(line)
+        end
+        emit(nil)
+      end
+      local navigate = pending
+      pending = nil
+      if navigate then
+        navigate(render)
+      else
+        render()
+      end
+    end
   end
 
   local previewer_class
@@ -512,18 +575,33 @@ local function open_fzf_lua(spec)
 
   local actions = { enter = { fn = function() end, header = false } }
   local action_keys = {}
-  for _, entry in ipairs(mappings(spec.actions)) do
+  local available = navigable
+      and vim.tbl_extend('keep', spec.actions, { columns = true, back = true })
+    or spec.actions
+  for _, entry in ipairs(mappings(available)) do
     for _, lhs in ipairs(entry.lhs) do
       local key = fzf_key(lhs)
       if key then
         action_keys[#action_keys + 1] = lhs
+        local reload = navigable and (entry.action == 'columns' or entry.action == 'back')
         actions[key] = {
           desc = entry.desc,
           header = (entry.action == 'columns' or entry.action == 'back') and entry.desc or false,
+          reload = reload or nil,
+          postfix = reload and 'clear-query' or nil,
           fn = function(selected)
             local item = resolve_entry(selected and selected[1])
+            local action = spec.actions[entry.action]
+            if reload then
+              if action then
+                pending = function(render)
+                  action(item, render)
+                end
+              end
+              return
+            end
             vim.schedule(function()
-              spec.actions[entry.action](item)
+              action(item)
             end)
           end,
         }
@@ -531,9 +609,10 @@ local function open_fzf_lua(spec)
     end
   end
   local on_create = vim.tbl_get(fzf, 'config', 'globals', 'winopts', 'on_create')
-  fzf.fzf_exec(lines, {
-    prompt = spec.title .. '> ',
-    fzf_opts = { ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
+  fzf.fzf_exec(contents, {
+    prompt = prompt,
+    fzf_opts = fzf_opts,
+    keymap = keymap,
     previewer = previewer_class,
     actions = actions,
     winopts = {
@@ -658,7 +737,8 @@ function M.open_find(opts)
         return utils.notify(err or 'could not read schema', vim.log.levels.ERROR)
       end
       local load = structure_loader(schema)
-      local function show(columns, selected)
+      local preview = previewer(load)
+      local function show(columns, selected, replace)
         local items = M.build_items(schema, columns, selected)
         if #items == 0 then
           utils.notify(
@@ -666,7 +746,9 @@ function M.open_find(opts)
             vim.log.levels.WARN
           )
           if selected then
-            show(false)
+            show(false, nil, replace)
+          elseif replace then
+            replace()
           end
           return
         end
@@ -674,26 +756,34 @@ function M.open_find(opts)
         local title = ('Tables & Views [%s]'):format(schema.connection or 'db')
         if columns then
           title = ('Columns [%s]'):format(selected and selected.relation or schema.schema)
-          actions.back = function()
-            show(false)
+          actions.back = function(_, replace_page)
+            show(false, nil, replace_page)
           end
           actions.open_sql = actions.yank_name
         else
-          actions.columns = function(item)
+          actions.columns = function(item, replace_page)
             if item then
               load(item.table, function(load_err)
                 if load_err then
-                  return utils.notify(load_err, vim.log.levels.ERROR)
+                  utils.notify(load_err, vim.log.levels.ERROR)
+                  if replace_page then
+                    replace_page()
+                  end
+                  return
                 end
-                show(true, item.table)
+                show(true, item.table, replace_page)
               end)
+            elseif replace_page then
+              replace_page()
             end
           end
         end
-        open_picker(
-          backend,
-          { title = title, items = items, actions = actions, preview = previewer(load) }
-        )
+        local spec = { title = title, items = items, actions = actions, preview = preview }
+        if replace then
+          replace(spec)
+        else
+          open_picker(backend, spec)
+        end
       end
       show(opts.columns == true)
     end)
