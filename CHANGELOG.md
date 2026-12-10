@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.5.0](https://github.com/2giosangmitom/sqmeow.nvim/compare/v3.4.0...v3.5.0) (2026-12-10)
+
+
+### Features
+
+* **result:** add a read-only inspector for any cell ([#156](https://github.com/2giosangmitom/sqmeow.nvim/issues/156)) ([c103447](https://github.com/2giosangmitom/sqmeow.nvim/commit/c1034473995c9ba2f71922292092e05f78fa8a77))
+* **view:** add fuzzy object picker and schema-aware SQL templates ([#157](https://github.com/2giosangmitom/sqmeow.nvim/issues/157)) ([c862690](https://github.com/2giosangmitom/sqmeow.nvim/commit/c8626905c6c930ba4503da25738b188566c3260d))
+
+
+### Fixes
+
+* **mysql:** select the database from the drawer ([368114f](https://github.com/2giosangmitom/sqmeow.nvim/commit/368114fdc667e6f50d30c6febab995d66f7a8c56))
+
+
+### Documentation
+
+* improve document ([5fd860a](https://github.com/2giosangmitom/sqmeow.nvim/commit/5fd860a033b2fa4e1b0a4907e23c79b25c4fa94f))
+
 ## [3.4.0](https://github.com/2giosangmitom/sqmeow.nvim/compare/v3.3.0...v3.4.0) (2026-12-03)
 
 
