@@ -29,6 +29,8 @@ Contents ~
   Relationships ....................................... |sqmeow-relationships|
   Schema structure ........................................... |sqmeow-schema|
   Entity-relationship diagram ............................... |sqmeow-diagram|
+  Object search ................................................ |sqmeow-find|
+  SQL templates ............................................ |sqmeow-template|
 
 ------------------------------------------------------------------------------
                                                              *sqmeow-quickstart*
@@ -464,6 +466,8 @@ Default configuration table.
       },
       -- Border style for dialogs.
       border = 'default',
+      -- Picker for object search and SQL templates: `'auto'`, `'snacks'`, `'telescope'`, `'fzf-lua'`, or `'select'`.
+      picker = 'auto',
       -- Boolean, or `{ editor = true, result = true, show_connection = true }`.
       winbar = true,
       -- Reopen saved connections and expanded drawer nodes on next drawer open.
@@ -506,6 +510,7 @@ Override mappings in `setup()` by window and action (`string`, `string[]`, or
   require('sqmeow').setup({
     keymaps = {
       drawer = { close = { 'q', '<Esc>' } },
+      picker = { columns = '<C-l>' },
       result = { next_page = '<C-n>', prev_page = '<C-p>' },
       editor = { execute_buffer = '<leader>rr', cancel = false },
     },
@@ -541,6 +546,8 @@ drawer
  K         Show the structure of this table or key
  gR        Browse table relationships
  gE        Show the schema's entity-relationship diagram, or this table's neighbourhood
+ F         Search tables and views in this schema
+ T         Generate a SQL template for this table
  f         Show only the Redis keys matching a pattern
  r         Reload this subtree
  y         Yank the qualified name or history command
@@ -554,6 +561,17 @@ drawer
  d         Delete the connection or scratchpad, or empty the query log
  ?         Show these mappings
  q         Close the drawer
+
+picker
+ <CR>           Open SQL Preview
+ <C-l>          Browse Columns
+ <BS>, <M-h>    Back to Relations
+ <M-p>, p       Grid Peek
+ <M-s>, K       Table Structure
+ <M-e>, e, gE   Open ERD
+ <M-t>, t       SQL Templates
+ <M-y>, y       Yank Qualified Name
+ <M-r>, r       Refresh Schema
 
 result
  gR            Browse this column's table relationships
@@ -1058,7 +1076,9 @@ Class ~
 Fields ~
 {schema} `(string|nil)` Empty or nil for schema-less adapters.
 {relation} `(string)`
-{columns} `(table[])` Column nodes: `name`, `type_name`, `nullable`, `primary_key`.
+{kind} `(string|nil)` Node kind (`'table'`, `'view'`, `'materialized view'`, `'relation'`).
+{columns} `(table[]|nil)` Column nodes (nil in an internal catalog entry): `name`, `type_name`, `nullable`, `primary_key`, optional
+`default`, and `generated` when the adapter identifies an identity or computed column.
 {indexes} `(table[]|nil)` `name`, `columns`, `unique`, `primary`, `partial`,
 `collations` (per key column, empty when unknown).
 {foreign_keys} `(table[]|nil)` `name`, `columns`, `referenced`, `target`
@@ -1088,6 +1108,7 @@ Fields ~
 {relation} `(string|nil)` Read only this table and its foreign-key neighbors.
 {hops} `(integer|nil)` Neighborhood depth when `relation` is set (default 1;
 0 reads only `relation`).
+{include_views} `(boolean|nil)` Include views alongside tables (default false).
 
 ------------------------------------------------------------------------------
                                                                  *sqmeow-schema*
@@ -1133,6 +1154,53 @@ Return ~
 Usage ~
 >lua
   require('sqmeow.api.view').diagram({ relation = 'orders', hops = 2 })
+<
+------------------------------------------------------------------------------
+                                                                   *sqmeow-find*
+                         `sqmeow.api.view.find`({opts})
+Fuzzy-search tables and views in the active schema (`F` in the drawer).
+Structure previews load on demand. Use `<C-l>` to browse a relation's
+columns and `<BS>` (normal mode) or `<M-h>` to return to relations.
+Use `:Sqmeow find --columns` or `:Sqmeow find [schema] --columns`
+to search all columns in a schema.
+
+The object and template pickers use `ui.picker` in |sqmeow-config|:
+Snacks.picker, telescope.nvim, fzf-lua, or vim.ui.select.
+Override actions with `keymaps.picker` (see |sqmeow-keymaps|).
+In the column picker, the confirm action yanks the qualified column.
+fzf-lua supports modifier shortcuts, Enter and Tab; bare keys and
+normal-mode Backspace are available in Snacks and Telescope.
+The vim.ui.select fallback offers an action menu.
+Parameters ~
+{opts} `(table|nil)` `sqmeow.SchemaOpts` plus optional `picker` backend override and `columns = true`.
+Return ~
+`(boolean)` started False when nothing was requested.
+Return ~
+`(string|nil)` err Reason the request could not start.
+Usage ~
+>lua
+  require('sqmeow.api.view').find()
+  require('sqmeow.api.view').find({ picker = 'fzf-lua', schema = 'public' })
+  require('sqmeow.api.view').find({ columns = true })
+<
+------------------------------------------------------------------------------
+                                                               *sqmeow-template*
+                       `sqmeow.api.view.template`({opts})
+Generate dialect-quoted SQL templates (`SELECT`, `SELECT` + FK `JOIN`s,
+parameterized `INSERT`, PK-scoped `UPDATE`, PK-scoped `DELETE`) from real
+table metadata (`T` on a table in the drawer, or `:Sqmeow template [table]`).
+Row-scoped writes require a unique primary key. Templates open in a
+connection-bound scratch buffer unless the current SQL buffer is empty
+and already bound to the same connection.
+Parameters ~
+{opts} `(table|nil)` `sqmeow.SchemaOpts` plus optional `picker` backend override.
+Return ~
+`(boolean)` started False when nothing was requested.
+Return ~
+`(string|nil)` err Reason the request could not start.
+Usage ~
+>lua
+  require('sqmeow.api.view').template({ relation = 'orders' })
 <
 ------------------------------------------------------------------------------
                                                         *sqmeow.api.view.open()*

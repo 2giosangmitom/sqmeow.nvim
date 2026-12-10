@@ -848,7 +848,7 @@ impl Adapter for MsSqlAdapter {
         Ok(self.metadata(
             "SELECT c.name, TYPE_NAME(c.user_type_id), c.is_nullable,
              CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id WHERE i.object_id=c.object_id AND i.is_primary_key=1 AND ic.column_id=c.column_id) THEN 1 ELSE 0 END AS bit),
-             d.definition, rs.name, rt.name, rc.name
+             d.definition, rs.name, rt.name, rc.name, c.is_identity, c.is_computed
              FROM sys.columns c JOIN sys.objects o ON o.object_id=c.object_id
              JOIN sys.schemas s ON s.schema_id=o.schema_id
              LEFT JOIN sys.default_constraints d ON d.object_id=c.default_object_id
@@ -857,7 +857,18 @@ impl Adapter for MsSqlAdapter {
              LEFT JOIN sys.schemas rs ON rs.schema_id=rt.schema_id
              LEFT JOIN sys.columns rc ON rc.object_id=rt.object_id AND rc.column_id=fk.referenced_column_id
              WHERE s.name=@P1 AND o.name=@P2 ORDER BY c.column_id", &[&schema, &relation]).await?
-            .iter().map(|r| ColumnNode { name: text(r, 0), type_name: text(r, 1), nullable: r.get(2).unwrap_or(false), primary_key: r.get(3).unwrap_or(false), default: r.get::<&str, _>(4).map(str::to_owned), foreign_key: r.get::<&str, _>(6).map(|table| ForeignKey { table: format!("{}.{}", text(r, 5), table), column: text(r, 7) }) }).collect())
+            .iter().map(|r| ColumnNode {
+                name: text(r, 0),
+                type_name: text(r, 1),
+                nullable: r.get(2).unwrap_or(false),
+                primary_key: r.get(3).unwrap_or(false),
+                generated: r.get(8).unwrap_or(false) || r.get(9).unwrap_or(false),
+                default: r.get::<&str, _>(4).map(str::to_owned),
+                foreign_key: r.get::<&str, _>(6).map(|table| ForeignKey {
+                    table: format!("{}.{}", text(r, 5), table),
+                    column: text(r, 7),
+                }),
+            }).collect())
     }
 
     async fn indexes(&self, schema: &str, relation: &str) -> Result<Vec<IndexNode>> {

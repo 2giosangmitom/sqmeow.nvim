@@ -133,6 +133,8 @@ pub struct ColumnNode {
     pub type_name: String,
     pub nullable: bool,
     pub primary_key: bool,
+    /// Whether the adapter knows the column is an identity or computed column.
+    pub generated: bool,
     /// Referenced column, if this column is a foreign key.
     pub foreign_key: Option<ForeignKey>,
     /// The default as the schema writes it.
@@ -231,6 +233,7 @@ mod tests {
             type_name: type_name.into(),
             nullable: true,
             primary_key: false,
+            generated: false,
             foreign_key: None,
             default: None,
         }

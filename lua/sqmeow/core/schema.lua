@@ -189,11 +189,12 @@ local function resolve_schema(conn_id, schema, done)
   end)
 end
 
---- The tables of `schema`, in the catalog's spelling.
+--- The tables (and optionally views) of `schema`, in the catalog's spelling.
 ---@param conn_id integer
 ---@param schema string
----@param done fun(tables: { schema: string, relation: string }[]|nil, err: string|nil)
-local function schema_tables(conn_id, schema, done)
+---@param include_views boolean
+---@param done fun(tables: { schema: string, relation: string, kind: string|nil }[]|nil, err: string|nil)
+local function schema_tables(conn_id, schema, include_views, done)
   children(conn_id, { schema, 'tables' }, function(nodes, err)
     if not nodes then
       return done(nil, err)
@@ -203,10 +204,20 @@ local function schema_tables(conn_id, schema, done)
     -- table-like relations arrive as `relation`.
     for _, node in ipairs(nodes) do
       if node.kind == 'table' or node.kind == 'relation' then
-        table.insert(tables, { schema = schema, relation = node.name })
+        table.insert(tables, { schema = schema, relation = node.name, kind = node.kind })
       end
     end
-    done(tables)
+    if not include_views then
+      return done(tables)
+    end
+    children(conn_id, { schema, 'views' }, function(view_nodes)
+      for _, node in ipairs(view_nodes or {}) do
+        if node.kind == 'view' or node.kind == 'materialized view' or node.kind == 'relation' then
+          table.insert(tables, { schema = schema, relation = node.name, kind = node.kind })
+        end
+      end
+      done(tables)
+    end)
   end)
 end
 
@@ -233,15 +244,14 @@ end
 ---@param hops integer
 ---@param done fun(tables: { schema: string, relation: string }[]|nil, err: string|nil)
 local function neighborhood(conn_id, focal, hops, done)
-  local tables, seen = {}, {}
+  local tables = { focal }
+  local seen = { [key(focal.schema, focal.relation)] = true }
   local function add(schema, relation)
     if relation and not seen[key(schema, relation)] then
       seen[key(schema, relation)] = true
       table.insert(tables, { schema = schema, relation = relation })
     end
   end
-  add(focal.schema, focal.relation)
-
   local expanded = 0
   local function hop(left)
     local frontier = vim.list_slice(tables, expanded + 1)
@@ -322,7 +332,8 @@ end
 ---@param callback fun(schema: sqmeow.Schema|nil, err: string|nil)
 ---@return boolean started
 ---@return string|nil err
-function M.collect(opts, callback)
+---@param catalog_only boolean|nil Internal picker catalog read.
+function M.collect(opts, callback, catalog_only)
   opts = opts or {}
   local conn, err = resolve_connection(opts)
   if not conn then
@@ -337,7 +348,7 @@ function M.collect(opts, callback)
     if not tables then
       return callback(nil, list_err)
     end
-    structures(conn.id, tables, function(found, struct_err)
+    local function collected(found, struct_err)
       if not found then
         return callback(nil, struct_err)
       end
@@ -350,20 +361,26 @@ function M.collect(opts, callback)
         hops = hops,
         tables = found,
       })
-    end)
+    end
+    if catalog_only then
+      return collected(tables)
+    end
+    structures(conn.id, tables, collected)
   end
 
   resolve_schema(conn.id, opts.schema, function(schema, schema_err)
     if not schema then
       return callback(nil, schema_err)
     end
-    schema_tables(conn.id, schema, function(tables, list_err)
+    local include_views = opts.include_views == true
+    schema_tables(conn.id, schema, include_views, function(tables, list_err)
       if not tables then
         return callback(nil, list_err)
       end
       if not relation then
         if #tables == 0 then
-          return callback(nil, ('no tables found in %s'):format(schema))
+          local noun = include_views and 'tables or views' or 'tables'
+          return callback(nil, ('no %s found in %s'):format(noun, schema))
         end
         return finish(tables)
       end
@@ -376,6 +393,16 @@ function M.collect(opts, callback)
     end)
   end)
   return true
+end
+
+--- Read the structure of a catalog entry, preserving its catalog identity.
+---@param conn_id integer
+---@param tbl sqmeow.SchemaTable
+---@param done fun(err: string|nil)
+function M.load_structure(conn_id, tbl, done)
+  structures(conn_id, { tbl }, function(_, err)
+    done(err)
+  end)
 end
 
 return M

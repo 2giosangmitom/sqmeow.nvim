@@ -55,6 +55,31 @@ T['selects rows with their columns'] = function()
   cell_is(result, 1, 2, 'text', 'alice')
 end
 
+T['SQL templates omit auto-increment and generated columns'] = function()
+  db.run('drop table if exists sqmeow_templates')
+  db.run([[
+    create table sqmeow_templates (
+      id int primary key auto_increment,
+      qty int not null,
+      doubled int generated always as (qty * 2) stored
+    )
+  ]])
+  MiniTest.finally(function()
+    db.run('drop table sqmeow_templates')
+  end)
+  local structure = db.structure(db.default_schema(), 'sqmeow_templates')
+  eq(structure.error, nil, structure.error)
+  eq(structure.columns[1].generated, true)
+  eq(structure.columns[3].generated, true)
+
+  local built = require('sqmeow.core.templates').build(structure, 'mysql')
+  local insert = assert(vim.iter(built):find(function(template)
+    return template.id == 'insert'
+  end))
+  db.run(insert.sql, { parameters = { qty = '3' } })
+  cell_is(db.run('select doubled from sqmeow_templates'), 1, 1, 'integer', '6')
+end
+
 T['drawer u selects a database from a server-wide connection'] = function()
   local drawer = require('sqmeow.ui.drawer')
   local state = require('sqmeow.core.state')

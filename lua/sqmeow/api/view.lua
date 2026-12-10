@@ -285,7 +285,9 @@ end
 ---@class sqmeow.SchemaTable
 ---@field schema string|nil Empty or nil for schema-less adapters.
 ---@field relation string
----@field columns table[] Column nodes: `name`, `type_name`, `nullable`, `primary_key`.
+---@field kind string|nil Node kind (`'table'`, `'view'`, `'materialized view'`, `'relation'`).
+---@field columns table[]|nil Column nodes (nil in an internal catalog entry): `name`, `type_name`, `nullable`, `primary_key`, optional
+--- `default`, and `generated` when the adapter identifies an identity or computed column.
 ---@field indexes table[]|nil `name`, `columns`, `unique`, `primary`, `partial`,
 --- `collations` (per key column, empty when unknown).
 ---@field foreign_keys table[]|nil `name`, `columns`, `referenced`, `target`
@@ -309,6 +311,7 @@ end
 ---@field relation string|nil Read only this table and its foreign-key neighbors.
 ---@field hops integer|nil Neighborhood depth when `relation` is set (default 1;
 --- 0 reads only `relation`).
+---@field include_views boolean|nil Include views alongside tables (default false).
 
 --- Read table structures (columns, indexes, foreign keys) for a schema or
 --- table neighborhood (`hops` foreign keys away).
@@ -351,6 +354,51 @@ end
 --- <
 function M.diagram(opts)
   return require('sqmeow.ui.erd').open(opts)
+end
+
+--- Fuzzy-search tables and views in the active schema (`F` in the drawer).
+--- Structure previews load on demand. Use `<C-l>` to browse a relation's
+--- columns and `<BS>` (normal mode) or `<M-h>` to return to relations.
+--- Use `:Sqmeow find --columns` or `:Sqmeow find [schema] --columns`
+--- to search all columns in a schema.
+---
+--- The object and template pickers use `ui.picker` in |sqmeow-config|:
+--- Snacks.picker, telescope.nvim, fzf-lua, or vim.ui.select.
+--- Override actions with `keymaps.picker` (see |sqmeow-keymaps|).
+--- In the column picker, the confirm action yanks the qualified column.
+--- fzf-lua supports modifier shortcuts, Enter and Tab; bare keys and
+--- normal-mode Backspace are available in Snacks and Telescope.
+--- The vim.ui.select fallback offers an action menu.
+---@tag sqmeow-find
+---@toc_entry Object search
+---@param opts table|nil `sqmeow.SchemaOpts` plus optional `picker` backend override and `columns = true`.
+---@return boolean started False when nothing was requested.
+---@return string|nil err Reason the request could not start.
+---@usage >lua
+---   require('sqmeow.api.view').find()
+---   require('sqmeow.api.view').find({ picker = 'fzf-lua', schema = 'public' })
+---   require('sqmeow.api.view').find({ columns = true })
+--- <
+function M.find(opts)
+  return require('sqmeow.ui.picker').open_find(opts)
+end
+
+--- Generate dialect-quoted SQL templates (`SELECT`, `SELECT` + FK `JOIN`s,
+--- parameterized `INSERT`, PK-scoped `UPDATE`, PK-scoped `DELETE`) from real
+--- table metadata (`T` on a table in the drawer, or `:Sqmeow template [table]`).
+--- Row-scoped writes require a unique primary key. Templates open in a
+--- connection-bound scratch buffer unless the current SQL buffer is empty
+--- and already bound to the same connection.
+---@tag sqmeow-template
+---@toc_entry SQL templates
+---@param opts table|nil `sqmeow.SchemaOpts` plus optional `picker` backend override.
+---@return boolean started False when nothing was requested.
+---@return string|nil err Reason the request could not start.
+---@usage >lua
+---   require('sqmeow.api.view').template({ relation = 'orders' })
+--- <
+function M.template(opts)
+  return require('sqmeow.ui.picker').open_template(opts)
 end
 
 --- Open the result window (uses `'winfixbuf'` on Neovim 0.11+).

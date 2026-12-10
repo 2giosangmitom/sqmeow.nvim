@@ -435,6 +435,9 @@ fn column_nodes(columns: Vec<ColumnNode>) -> Vec<Value> {
             if let Some(default) = column.default {
                 pairs.push(("default", Value::from(default)));
             }
+            if column.generated {
+                pairs.push(("generated", Value::from(true)));
+            }
             map(pairs)
         })
         .collect()

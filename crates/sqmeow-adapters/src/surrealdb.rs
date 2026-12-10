@@ -424,6 +424,7 @@ impl Adapter for SurrealAdapter {
             type_name: "record".to_owned(),
             nullable: false,
             primary_key: true,
+            generated: false,
             foreign_key: None,
             default: None,
         }];
@@ -441,6 +442,7 @@ impl Adapter for SurrealAdapter {
                         type_name
                     },
                     primary_key: false,
+                    generated: false,
                     foreign_key: None,
                     default: field
                         .get("default")
@@ -951,6 +953,7 @@ fn field_nodes(records: &[Value]) -> Vec<ColumnNode> {
                     type_name: if null { "null" } else { type_name(value) }.to_owned(),
                     nullable: null,
                     primary_key: name == "id",
+                    generated: false,
                     foreign_key: None,
                     default: None,
                 }),

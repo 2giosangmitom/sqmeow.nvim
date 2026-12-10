@@ -5,6 +5,7 @@
 ---   require('sqmeow').setup({
 ---     keymaps = {
 ---       drawer = { close = { 'q', '<Esc>' } },
+---       picker = { columns = '<C-l>' },
 ---       result = { next_page = '<C-n>', prev_page = '<C-p>' },
 ---       editor = { execute_buffer = '<leader>rr', cancel = false },
 ---     },
@@ -66,6 +67,8 @@ M.defaults = {
       lhs = 'gE',
       desc = "Show the schema's entity-relationship diagram, or this table's neighbourhood",
     },
+    { action = 'find', lhs = 'F', desc = 'Search tables and views in this schema' },
+    { action = 'template', lhs = 'T', desc = 'Generate a SQL template for this table' },
     { action = 'filter_keys', lhs = 'f', desc = 'Show only the Redis keys matching a pattern' },
     { action = 'refresh', lhs = 'r', desc = 'Reload this subtree' },
     { action = 'yank_name', lhs = 'y', desc = 'Yank the qualified name or history command' },
@@ -96,6 +99,18 @@ M.defaults = {
     },
     { action = 'help', lhs = '?', desc = 'Show these mappings' },
     { action = 'close', lhs = 'q', desc = 'Close the drawer' },
+  },
+
+  picker = {
+    { action = 'open_sql', lhs = '<CR>', desc = 'Open SQL Preview' },
+    { action = 'columns', lhs = '<C-l>', desc = 'Browse Columns' },
+    { action = 'back', lhs = { '<BS>', '<M-h>' }, desc = 'Back to Relations' },
+    { action = 'grid_peek', lhs = { '<M-p>', 'p' }, desc = 'Grid Peek' },
+    { action = 'open_structure', lhs = { '<M-s>', 'K' }, desc = 'Table Structure' },
+    { action = 'open_erd', lhs = { '<M-e>', 'e', 'gE' }, desc = 'Open ERD' },
+    { action = 'open_templates', lhs = { '<M-t>', 't' }, desc = 'SQL Templates' },
+    { action = 'yank_name', lhs = { '<M-y>', 'y' }, desc = 'Yank Qualified Name' },
+    { action = 'refresh', lhs = { '<M-r>', 'r' }, desc = 'Refresh Schema' },
   },
 
   result = {
@@ -454,6 +469,7 @@ function M.summary()
 
   for _, surface in ipairs({
     'drawer',
+    'picker',
     'result',
     'detail',
     'inspector',

@@ -721,6 +721,7 @@ function M.actions.focus()
     schema = node.schema,
     relation = node.relation,
     hops = v.opts.relation and v.opts.hops or config().hops,
+    include_views = v.opts.include_views,
   }, { push = true, keep = { schema = node.schema, relation = node.relation }, detail = 'auto' })
 end
 
@@ -785,7 +786,7 @@ function M.actions.overview()
   if v.opts.relation then
     reload(
       v,
-      { conn_id = v.conn_id, schema = d.schema.schema },
+      { conn_id = v.conn_id, schema = d.schema.schema, include_views = v.opts.include_views },
       { push = true, keep = remember(), detail = 'overview' }
     )
     return

@@ -298,6 +298,7 @@ impl Adapter for SqliteAdapter {
                     },
                     nullable: row.int("notnull") == 0,
                     primary_key: row.int("pk") > 0,
+                    generated: false,
                     default: row.text("dflt_value"),
                 })
             })

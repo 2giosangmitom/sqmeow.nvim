@@ -1050,6 +1050,7 @@ impl Adapter for OracleAdapter {
                         type_name: format_type(&row),
                         nullable: row.nullable == "Y",
                         primary_key,
+                        generated: false,
                         foreign_key: foreign
                             .iter()
                             .find(|key| key.columns.first().is_some_and(|c| c == &row.name))

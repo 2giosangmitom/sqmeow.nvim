@@ -699,7 +699,7 @@ impl Adapter for MySqlAdapter {
                     c.column_key as key_kind,
                     concat(k.referenced_table_schema, '.', k.referenced_table_name) as references_table,
                     k.referenced_column_name as references_column,
-                    c.column_default as default_value
+                    c.column_default as default_value, c.extra as column_extra
              from information_schema.columns c
              -- One row per column even where a column takes part in several constraints: the
              -- drawer shows one target, and the lowest ordinal is the first one declared.
@@ -728,11 +728,16 @@ impl Adapter for MySqlAdapter {
         Ok(rows
             .iter()
             .filter_map(|row| {
+                let extra = row
+                    .try_get::<String, _>("column_extra")
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
                 Some(ColumnNode {
                     name: row.try_get::<String, _>("name").ok()?,
                     type_name: row.try_get::<String, _>("type_name").ok()?,
                     nullable: row.try_get::<String, _>("nullable").ok()? == "YES",
                     primary_key: row.try_get::<String, _>("key_kind").ok()? == "PRI",
+                    generated: extra.contains("auto_increment") || extra.contains(" generated"),
                     foreign_key: foreign_key(row),
                     default: row
                         .try_get::<Option<String>, _>("default_value")
