@@ -98,6 +98,38 @@ T['keeps variables within GO batches'] = function()
   eq(whole.results[2].cells[1][1].value, '99', 'the second batch runs')
 end
 
+T['foreign key actions do not ask for destructive confirmation'] = function()
+  local config = require('sqmeow.config').get()
+  local confirm = config.query.confirm_destructive
+  config.query.confirm_destructive = true
+  local select = vim.ui.select
+  local prompts = {}
+  vim.ui.select = function(_, opts, on_choice)
+    table.insert(prompts, opts.prompt)
+    on_choice('Cancel')
+  end
+  MiniTest.finally(function()
+    config.query.confirm_destructive = confirm
+    vim.ui.select = select
+    db.run('DROP TABLE IF EXISTS dbo.sqmeow_fk_child')
+    db.run('DROP TABLE IF EXISTS dbo.sqmeow_fk_parent')
+  end)
+
+  db.run('CREATE TABLE dbo.sqmeow_fk_parent (id int PRIMARY KEY)')
+  db.run(
+    [[CREATE TABLE dbo.sqmeow_fk_child (
+      parent_id int REFERENCES dbo.sqmeow_fk_parent(id) ON DELETE CASCADE ON UPDATE NO ACTION
+    )]],
+    { confirmed = false }
+  )
+  eq(#prompts, 0)
+
+  local refused = db.execute('SELECT 1; DELETE FROM dbo.sqmeow_fk_child', { confirmed = false })
+  eq(refused.error, 'waiting for confirmation')
+  eq(#prompts, 1)
+  contains(prompts[1], 'DELETE')
+end
+
 T['read-only checks filter fragments before execution'] = function()
   local writer = db.conn
   local reader = db.open(ctx.url, { name = 'mssql_readonly', read_only = true })

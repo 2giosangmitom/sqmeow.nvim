@@ -1,5 +1,11 @@
 //! Detects destructive and write statements.
 
+use sqlparser::ast::{
+    AlterTableOperation, BinaryOperator, Expr, MergeAction, SetExpr, Statement, Value,
+};
+use sqlparser::dialect::MsSqlDialect;
+use sqlparser::parser::{Parser, ParserOptions};
+
 use crate::adapter::Dialect;
 use crate::sql::first_word;
 
@@ -95,7 +101,7 @@ const MONGO_READS: &[&str] = &[
 
 /// Describe what `statement` may destroy.
 ///
-/// Use this lexical check to decide when to prompt for confirmation. Dialect
+/// Use this check to decide when to prompt for confirmation. Dialect
 /// syntax and server-side functions can hide a statement's effects from the
 /// scanner. Enforce permissions in the database for untrusted statements.
 pub fn danger(dialect: Dialect, statement: &str) -> Option<String> {
@@ -117,39 +123,7 @@ pub fn danger(dialect: Dialect, statement: &str) -> Option<String> {
         }
         Dialect::MongoDb => mongo_danger(statement),
         Dialect::SurrealDb => surreal_danger(statement),
-        Dialect::MsSql => {
-            let tokens = words(dialect, statement);
-            for (at, (word, depth)) in tokens.iter().enumerate() {
-                if matches!(word.as_str(), "drop" | "truncate") {
-                    return Some(format!("{} cannot be undone", word.to_uppercase()));
-                }
-                if matches!(word.as_str(), "update" | "delete") {
-                    let end = tokens[at + 1..]
-                        .iter()
-                        .position(|(w, d)| {
-                            d <= depth
-                                && matches!(
-                                    w.as_str(),
-                                    "select"
-                                        | "insert"
-                                        | "update"
-                                        | "delete"
-                                        | "merge"
-                                        | "exec"
-                                        | "execute"
-                                )
-                        })
-                        .map_or(tokens.len(), |i| at + 1 + i);
-                    if !narrows(&tokens[at..end]) {
-                        return Some(format!(
-                            "{} without WHERE changes every row",
-                            word.to_uppercase()
-                        ));
-                    }
-                }
-            }
-            None
-        }
+        Dialect::MsSql => mssql_danger(statement),
         _ => {
             let words = words(dialect, statement);
             // The verb a CTE leads up to, or the first one.
@@ -179,6 +153,161 @@ pub fn danger(dialect: Dialect, statement: &str) -> Option<String> {
                 _ => None,
             }
         }
+    }
+}
+
+fn mssql_danger(batch: &str) -> Option<String> {
+    let options = ParserOptions {
+        require_semicolon_stmt_delimiter: false,
+        ..ParserOptions::default()
+    };
+    let parsed = Parser::new(&MsSqlDialect {})
+        .with_options(options)
+        .try_with_sql(batch)
+        .and_then(|mut parser| parser.parse_statements());
+    if let Ok(statements) = parsed {
+        return statements.iter().find_map(mssql_statement_danger);
+    }
+
+    // Keep checking batches with T-SQL syntax the parser doesn't support.
+    let tokens = scan_words(Dialect::MsSql, batch, true);
+    for (at, (word, depth)) in tokens.iter().enumerate() {
+        if matches!(word.as_str(), "drop" | "truncate") {
+            return Some(format!("{} cannot be undone", word.to_uppercase()));
+        }
+        if !matches!(word.as_str(), "update" | "delete") {
+            continue;
+        }
+        if matches!(&tokens[..at], [.., (on, level)] if on == "on" && level == depth)
+            && tokens.get(at + 1).is_some_and(|(action, level)| {
+                level == depth && matches!(action.as_str(), "cascade" | "no" | "set")
+            })
+            && tokens[..at]
+                .iter()
+                .rev()
+                .take_while(|(word, level)| level >= depth && word != ";")
+                .any(|(word, level)| level == depth && word == "references")
+        {
+            continue;
+        }
+        let end = tokens[at + 1..]
+            .iter()
+            .position(|(w, d)| {
+                d <= depth
+                    && matches!(
+                        w.as_str(),
+                        ";" | "select"
+                            | "insert"
+                            | "update"
+                            | "delete"
+                            | "merge"
+                            | "exec"
+                            | "execute"
+                    )
+            })
+            .map_or(tokens.len(), |i| at + 1 + i);
+        if !narrows(&tokens[at..end]) {
+            return Some(format!(
+                "{} without WHERE changes every row",
+                word.to_uppercase()
+            ));
+        }
+    }
+    None
+}
+
+fn mssql_statement_danger(statement: &Statement) -> Option<String> {
+    let (verb, selection) = match statement {
+        Statement::Delete(delete) => ("DELETE", delete.selection.as_ref()),
+        Statement::Update(update) => ("UPDATE", update.selection.as_ref()),
+        Statement::Merge(merge) => {
+            merge
+                .clauses
+                .iter()
+                .find_map(|clause| match &clause.action {
+                    MergeAction::Delete { .. } => Some(("DELETE", None)),
+                    MergeAction::Update(_) => Some(("UPDATE", None)),
+                    _ => None,
+                })?
+        }
+        Statement::Drop { .. }
+        | Statement::DropFunction(_)
+        | Statement::DropProcedure { .. }
+        | Statement::DropTrigger(_) => return Some("DROP cannot be undone".into()),
+        Statement::Truncate(_) => return Some("TRUNCATE cannot be undone".into()),
+        Statement::AlterTable(table)
+            if table.operations.iter().any(|operation| {
+                matches!(
+                    operation,
+                    AlterTableOperation::DropColumn { .. }
+                        | AlterTableOperation::DropConstraint { .. }
+                )
+            }) =>
+        {
+            return Some("DROP cannot be undone".into());
+        }
+        Statement::Query(query) => {
+            return match query.body.as_ref() {
+                SetExpr::Delete(statement)
+                | SetExpr::Update(statement)
+                | SetExpr::Merge(statement) => mssql_statement_danger(statement),
+                _ => None,
+            };
+        }
+        Statement::If(branches) => {
+            return std::iter::once(&branches.if_block)
+                .chain(&branches.elseif_blocks)
+                .chain(&branches.else_block)
+                .flat_map(|branch| branch.statements())
+                .find_map(mssql_statement_danger);
+        }
+        Statement::StartTransaction { statements, .. } => {
+            return statements.iter().find_map(mssql_statement_danger);
+        }
+        Statement::While(loop_) => {
+            return loop_
+                .while_block
+                .statements()
+                .iter()
+                .find_map(mssql_statement_danger);
+        }
+        _ => return None,
+    };
+    selection
+        .is_none_or(always_true)
+        .then(|| format!("{verb} without WHERE changes every row"))
+}
+
+fn always_true(expr: &Expr) -> bool {
+    fn integer(expr: &Expr) -> Option<i128> {
+        match expr {
+            Expr::Nested(inner) => integer(inner),
+            Expr::Value(value) => match &value.value {
+                Value::Number(number, _) => number.parse().ok(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    match expr {
+        Expr::Nested(inner) => always_true(inner),
+        Expr::Value(value) => value.value == Value::Boolean(true),
+        Expr::BinaryOp { left, op, right } => {
+            let (Some(left), Some(right)) = (integer(left), integer(right)) else {
+                return false;
+            };
+            match op {
+                BinaryOperator::Eq => left == right,
+                BinaryOperator::NotEq => left != right,
+                BinaryOperator::Gt => left > right,
+                BinaryOperator::GtEq => left >= right,
+                BinaryOperator::Lt => left < right,
+                BinaryOperator::LtEq => left <= right,
+                _ => false,
+            }
+        }
+        _ => false,
     }
 }
 
@@ -366,6 +495,10 @@ fn mongo_danger(statement: &str) -> Option<String> {
 /// Use these tokens for statement checks and query classification. This
 /// tokenizer does not validate syntax or preserve punctuation or positions.
 pub fn words(dialect: Dialect, statement: &str) -> Vec<(String, usize)> {
+    scan_words(dialect, statement, false)
+}
+
+fn scan_words(dialect: Dialect, statement: &str, keep_semicolons: bool) -> Vec<(String, usize)> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut depth = 0usize;
@@ -382,6 +515,7 @@ pub fn words(dialect: Dialect, statement: &str) -> Vec<(String, usize)> {
         match character {
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
+            ';' if keep_semicolons => words.push((";".to_owned(), depth)),
             '[' if dialect == Dialect::MsSql => {
                 while let Some(next) = chars.next() {
                     if next == ']' {
@@ -476,8 +610,59 @@ mod tests {
         assert!(writes(dialect, "SELECT 1; DELETE FROM t"));
         assert!(danger(dialect, "SELECT 1; DELETE FROM t").is_some());
         assert!(danger(dialect, "SELECT 1; DROP TABLE t").is_some());
+        assert!(danger(dialect, "SELECT 1; TRUNCATE TABLE t").is_some());
         assert!(danger(dialect, "DELETE FROM t; SELECT 1 WHERE 1=2").is_some());
         assert!(danger(dialect, "UPDATE t SET n=2 WHERE id=1").is_none());
+        assert!(danger(dialect, "SELECT 1\nDELETE FROM t").is_some());
+        assert!(danger(dialect, "IF 1=1 BEGIN DELETE FROM t; END").is_some());
+        assert!(danger(dialect, "BEGIN DELETE FROM t; END").is_some());
+        assert!(danger(dialect, "ALTER TABLE t DROP COLUMN n").is_some());
+    }
+
+    #[test]
+    fn mssql_distinguishes_foreign_key_actions_from_row_changes() {
+        let dialect = Dialect::MsSql;
+        let create =
+            "CREATE TABLE c (id int REFERENCES p(id) ON DELETE CASCADE ON UPDATE NO ACTION)";
+        let alter =
+            "ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES p(id) ON DELETE SET NULL";
+        assert!(danger(dialect, create).is_none());
+        assert!(danger(dialect, alter).is_none());
+        assert!(danger(dialect, &format!("{create}; DELETE FROM c WHERE id = 1")).is_none());
+        assert!(danger(dialect, &format!("{create}; DELETE FROM c")).is_some());
+
+        let try_catch =
+            |sql: &str| format!("BEGIN TRY {sql}; END TRY BEGIN CATCH THROW; END CATCH");
+        assert!(danger(dialect, &try_catch(create)).is_none());
+        assert!(danger(dialect, &try_catch(&format!("{create}; DELETE FROM c"))).is_some());
+        assert!(
+            danger(
+                dialect,
+                &try_catch("DECLARE @on int = 1; PRINT @on\nDELETE no")
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn mssql_checks_the_where_of_the_statement_that_changes_rows() {
+        let dialect = Dialect::MsSql;
+        for sql in [
+            "DELETE FROM t WHERE 1 = 0",
+            "UPDATE t SET n = 2 WHERE id IN (SELECT id FROM u)",
+            "WITH c AS (SELECT id FROM t) DELETE FROM c WHERE id = 1",
+        ] {
+            assert!(danger(dialect, sql).is_none(), "{sql}");
+        }
+        for sql in [
+            "DELETE FROM t WHERE (1 = 1)",
+            "UPDATE t SET n = 2",
+            "UPDATE t SET n = (SELECT MAX(n) FROM u WHERE id = 1)",
+            "WITH c AS (SELECT id FROM t WHERE id = 1) DELETE FROM c",
+            "MERGE t USING u ON t.id = u.id WHEN NOT MATCHED BY SOURCE THEN DELETE;",
+        ] {
+            assert!(danger(dialect, sql).is_some(), "{sql}");
+        }
     }
 
     #[test]
