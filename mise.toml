@@ -6,10 +6,10 @@ lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "w
 
 [tools]
 rust = { version = "stable", components = "rustfmt,clippy" }
-neovim = "0.12"
-stylua = "2"
+neovim = "0.13"
+stylua = "latest"
 "aqua:Kampfkarren/selene" = "0.32"
-lua-language-server = "3"
+lua-language-server = "latest"
 
 # Match the DuckDB C library to the Rust crate. The crate encodes DuckDB's
 # version as 1.MMmmpp, so 1.20000.x targets v2.0.0. The archive puts the shared
