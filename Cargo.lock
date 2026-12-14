@@ -5744,7 +5744,7 @@ dependencies = [
 
 [[package]]
 name = "sqmeow-adapters"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "async-trait",
  "bigdecimal",
@@ -5777,7 +5777,7 @@ dependencies = [
 
 [[package]]
 name = "sqmeow-core"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "dotenvy",
  "rmpv",
@@ -5793,7 +5793,7 @@ dependencies = [
 
 [[package]]
 name = "sqmeow-db"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "async-trait",
  "polars",
