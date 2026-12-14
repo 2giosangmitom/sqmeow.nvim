@@ -188,6 +188,51 @@ Create, rename, and delete them from the drawer. `:h sqmeow-keymaps` lists the s
 
 Queries run against the currently selected connection.
 
+## Search tables, views, and columns
+
+Bind your preferred picker to search the current schema:
+
+<details open>
+<summary>Telescope</summary>
+
+```lua
+vim.keymap.set("n", "<leader>df", function()
+  require("sqmeow.pickers.telescope").find()
+end, { desc = "Find database objects" })
+```
+
+</details>
+
+<details>
+<summary>fzf-lua</summary>
+
+```lua
+vim.keymap.set("n", "<leader>df", function()
+  require("sqmeow.pickers.fzf_lua").find()
+end, { desc = "Find database objects" })
+```
+
+</details>
+
+<details>
+<summary>Snacks</summary>
+
+```lua
+vim.keymap.set("n", "<leader>df", function()
+  require("sqmeow.pickers.snacks").find()
+end, { desc = "Find database objects" })
+```
+
+</details>
+
+Use `<C-l>` to browse a relation's columns and `<M-h>` to go back. Pass
+`{ columns = true }` to `find()` to search all columns, or `{ schema = "public" }`
+to choose a schema. See `:h sqmeow-find` for more options.
+
+For SQL templates, bind `.template()` on the same module. Pass
+`{ relation = "orders" }` to skip table selection. In search results,
+`<M-t>` opens templates for the selected relation. See `:h sqmeow-template`.
+
 ## Completion
 
 Use [blink.cmp](https://github.com/Saghen/blink.cmp) or [nvim-cmp](https://github.com/hrsh7th/nvim-cmp) for database-aware completion.

@@ -356,49 +356,76 @@ function M.diagram(opts)
   return require('sqmeow.ui.erd').open(opts)
 end
 
---- Fuzzy-search tables and views in the active schema (`F` in the drawer).
---- Structure previews load on demand. Use `<C-l>` to browse a relation's
---- columns and `<BS>` (normal mode) or `<M-h>` to return to relations.
---- Use `:Sqmeow find --columns` or `:Sqmeow find [schema] --columns`
---- to search all columns in a schema.
+---@class sqmeow.FindOpts
+---@field conn_id integer|nil Open connection id; defaults to the buffer's target.
+---@field connection string|nil Open connection name when `conn_id` is omitted.
+---@field schema string|nil Defaults to the connection's default schema.
+---@field relation string|nil Limit the search to a relation and its foreign-key neighbors.
+---@field hops integer|nil Neighborhood depth when `relation` is set (default 1).
+---@field columns boolean|nil Start with all columns in the schema.
+
+--- Find tables, views, or columns for a picker.
 ---
---- The object and template pickers use `ui.picker` in |sqmeow-config|:
---- Snacks.picker, telescope.nvim, fzf-lua, or vim.ui.select.
---- Override actions with `keymaps.picker` (see |sqmeow-keymaps|).
---- In the column picker, the confirm action yanks the qualified column.
---- fzf-lua supports modifier shortcuts, Enter and Tab; bare keys and
---- normal-mode Backspace are available in Snacks and Telescope.
---- The vim.ui.select fallback offers an action menu.
+--- For fuzzy search, bind an adapter from the examples below to a key.
+--- Use `<C-l>` to browse a relation's columns and `<BS>` (normal mode) or
+--- `<M-h>` to return to relations. Confirming a column yanks its qualified
+--- name. fzf-lua supports modifier shortcuts, Enter and Tab. Customize the
+--- action keys with `keymaps.picker` (see |sqmeow-keymaps|).
+---
+--- For your own picker, pass a callback that receives a page or `(nil, err)`.
+--- Each page has `title`, `items`, `actions`, and `preview(item, render)`.
+--- Match on an item's `text` and display its `label` and `sub`. Each item
+--- has a `kind` (`table`, `view`, `column`, or `template`). Relations and
+--- columns also have a dialect-quoted `qualified` name.
+--- Pass the original item to `page.actions.open_sql(item)` to run the
+--- default action. Other actions include `grid_peek`, `open_erd`,
+--- `open_structure`, `open_templates`, `yank_name`, and `refresh`.
+--- The preview calls `render(lines, filetype)` and loads structure on demand.
+--- Column navigation, refresh, and SQL templates send new pages to the same
+--- callback. A template page has `simple = true` and only `open_sql`.
+---
+--- To update a picker in place, pass a second callback to `columns` or
+--- `back`. It receives the replacement page, or `nil` to keep the current one.
 ---@tag sqmeow-find
 ---@toc_entry Object search
----@param opts table|nil `sqmeow.SchemaOpts` plus optional `picker` backend override and `columns = true`.
+---@param opts sqmeow.FindOpts|nil
+---@param callback sqmeow.PickerCallback Called with a page or an error after the request starts.
 ---@return boolean started False when nothing was requested.
 ---@return string|nil err Reason the request could not start.
 ---@usage >lua
----   require('sqmeow.api.view').find()
----   require('sqmeow.api.view').find({ picker = 'fzf-lua', schema = 'public' })
----   require('sqmeow.api.view').find({ columns = true })
+---   require('sqmeow.pickers.telescope').find({ schema = 'public' })
+---   require('sqmeow.pickers.fzf_lua').find({ columns = true })
+---   require('sqmeow.pickers.snacks').find()
 --- <
-function M.find(opts)
-  return require('sqmeow.ui.picker').open_find(opts)
+function M.find(opts, callback)
+  return require('sqmeow.ui.picker').find(opts, callback)
 end
 
 --- Generate dialect-quoted SQL templates (`SELECT`, `SELECT` + FK `JOIN`s,
 --- parameterized `INSERT`, PK-scoped `UPDATE`, PK-scoped `DELETE`) from real
---- table metadata (`T` on a table in the drawer, or `:Sqmeow template [table]`).
+--- table metadata.
 --- Row-scoped writes require a unique primary key. Templates open in a
 --- connection-bound scratch buffer unless the current SQL buffer is empty
 --- and already bound to the same connection.
+---
+--- Pass `relation` to get its templates directly. If the schema has multiple
+--- tables and no relation is specified, `page.actions.open_sql(item)` on the
+--- first page sends the selected table's templates to the same callback.
+--- On the template page, that action inserts the selected SQL.
+--- Pages use the same format as |sqmeow-find|.
 ---@tag sqmeow-template
 ---@toc_entry SQL templates
----@param opts table|nil `sqmeow.SchemaOpts` plus optional `picker` backend override.
+---@param opts sqmeow.SchemaOpts|nil
+---@param callback sqmeow.PickerCallback Called with a page or an error after the request starts.
 ---@return boolean started False when nothing was requested.
 ---@return string|nil err Reason the request could not start.
 ---@usage >lua
----   require('sqmeow.api.view').template({ relation = 'orders' })
+---   require('sqmeow.pickers.telescope').template({ relation = 'orders' })
+---   require('sqmeow.pickers.fzf_lua').template()
+---   require('sqmeow.pickers.snacks').template({ schema = 'public' })
 --- <
-function M.template(opts)
-  return require('sqmeow.ui.picker').open_template(opts)
+function M.template(opts, callback)
+  return require('sqmeow.ui.picker').template(opts, callback)
 end
 
 --- Open the result window (uses `'winfixbuf'` on Neovim 0.11+).

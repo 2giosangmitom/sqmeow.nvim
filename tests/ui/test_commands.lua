@@ -74,9 +74,13 @@ T['with no subcommand, opens everything'] = function()
   eq(opened, true)
 end
 
-T['an unknown subcommand is an error'] = function()
-  vim.cmd('Sqmeow nope')
-  eq(notes[1].level, vim.log.levels.ERROR)
+T['find and template are absent from dispatch and completion'] = function()
+  for _, name in ipairs({ 'find', 'template' }) do
+    eq(complete('Sqmeow ' .. name), {})
+    vim.cmd('Sqmeow ' .. name)
+    eq(notes[#notes].level, vim.log.levels.ERROR)
+    eq(notes[#notes].message, ('sqmeow: unknown subcommand `%s`'):format(name))
+  end
 end
 
 T['execute runs the words it is given as one statement'] = function()

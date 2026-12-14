@@ -237,45 +237,61 @@ T['picker.build_items separates relations from columns'] = function()
   eq(all[5].qualified, '"public"."active_orders"."id"')
 end
 
-T['picker.resolve_backend auto-detects snacks, telescope, fzf-lua, and select'] = function()
-  local saved = {
-    snacks = package.loaded['snacks'],
-    telescope = package.loaded['telescope.pickers'],
-    fzf = package.loaded['fzf-lua'],
-  }
-  local function restore()
-    package.loaded['snacks'] = saved.snacks
-    package.loaded['telescope.pickers'] = saved.telescope
-    package.loaded['fzf-lua'] = saved.fzf
-  end
-
-  local ok, err = pcall(function()
-    package.loaded['snacks'] = false
-    package.loaded['telescope.pickers'] = false
-    package.loaded['fzf-lua'] = false
-    eq(picker.resolve_backend('auto'), 'select')
-
-    local backend, notice = picker.resolve_backend('telescope')
-    eq(backend, 'select')
-    eq(notice ~= nil, true)
-
-    package.loaded['fzf-lua'] = { fzf_exec = function() end }
-    eq(picker.resolve_backend('auto'), 'fzf-lua')
-
-    package.loaded['telescope.pickers'] = { new = function() end }
-    eq(picker.resolve_backend('auto'), 'telescope')
-
-    package.loaded['snacks'] = { picker = function() end }
-    eq(picker.resolve_backend('auto'), 'snacks')
-    eq(picker.resolve_backend('fzf-lua'), 'fzf-lua')
+T['view.find delivers pages and errors without probing any picker'] = function()
+  helpers.stub(picker, 'is_available', function()
+    error('unexpected picker probe')
   end)
-  restore()
-  if not ok then
-    error(err)
-  end
+  local collected = 0
+  helpers.stub(require('sqmeow.core.schema'), 'collect', function(opts, callback, catalog_only)
+    eq(opts.schema, 'public')
+    eq(opts.include_views, true)
+    eq(catalog_only, true)
+    collected = collected + 1
+    if collected == 1 then
+      callback(vim.deepcopy(sample_schema))
+    else
+      callback(nil, 'schema read failed')
+    end
+    return true
+  end)
+
+  local page, err
+  assert(require('sqmeow.api.view').find({ schema = 'public' }, function(next_page, find_err)
+    page, err = next_page, find_err
+  end))
+  helpers.wait_for('relation page should arrive', function()
+    return page ~= nil
+  end)
+  eq(page.items[2].kind, 'view')
+  local orders = page.items[1]
+  page.actions.columns(orders)
+  eq(page.items[1].qualified, '"public"."orders"."id"')
+  page.actions.back(nil)
+  eq(page.items[1].qualified, orders.qualified)
+  page.actions.refresh(nil)
+  helpers.wait_for('refresh error should arrive', function()
+    return err ~= nil
+  end)
+  eq(page, nil)
+  eq(err, 'schema read failed')
+end
+
+T['an unavailable explicit picker does not fall back'] = function()
+  helpers.stub(package.loaded, 'telescope.pickers', {})
+  helpers.stub(require('sqmeow.core.schema'), 'collect', function()
+    error('unexpected schema read')
+  end)
+  local started, err = require('sqmeow.pickers.telescope').find()
+  eq(started, false)
+  eq(err, "picker 'telescope' is not available")
 end
 
 T['fzf picker drills into columns, returns to relations, and reuses loaded structure'] = function()
+  local is_available = picker.is_available
+  helpers.stub(picker, 'is_available', function(name)
+    eq(name, 'fzf-lua')
+    return is_available(name)
+  end)
   local catalog = vim.deepcopy(sample_schema)
   for _, tbl in ipairs(catalog.tables) do
     tbl.columns = nil
@@ -333,7 +349,7 @@ T['fzf picker drills into columns, returns to relations, and reuses loaded struc
     end)
     return calls[n]
   end
-  assert(picker.open_find({ picker = 'fzf-lua' }))
+  assert(require('sqmeow.pickers.fzf_lua').find())
   local relations = wait_call(1)
   local function reload()
     local lines, finished = {}, false
@@ -436,7 +452,7 @@ T['fzf all-column search respects configured action keys'] = function()
       found = { lines = lines, opts = opts }
     end,
   })
-  assert(picker.open_find({ picker = 'fzf-lua', columns = true }))
+  assert(require('sqmeow.pickers.fzf_lua').find({ columns = true }))
   helpers.wait_for('column picker should open', function()
     return found ~= nil
   end)
@@ -563,18 +579,25 @@ T['a template selected from another connection runs there from an unbound editor
   vim.api.nvim_win_set_buf(win, buf)
   connection.use(prod)
 
-  helpers.stub(vim.ui, 'select', function(items, _, choose)
-    choose(vim.iter(items):find(function(item)
-      return item.id == 'delete'
-    end))
-    scratch = vim.api.nvim_win_get_buf(win)
+  helpers.stub(vim.ui, 'select', function()
+    error('unexpected picker')
   end)
   helpers.stub(vim.ui, 'input', function(_, reply)
     reply('1')
   end)
-  assert(
-    require('sqmeow.api.view').template({ conn_id = dev, relation = 'orders', picker = 'select' })
-  )
+  helpers.stub(picker, 'is_available', function()
+    error('standalone template selection should not probe for pickers')
+  end)
+  local view = require('sqmeow.api.view')
+  assert(view.template({ conn_id = dev, relation = 'orders' }, function(page, err)
+    assert(page, err)
+    local delete = vim.iter(page.items):find(function(item)
+      return item.id == 'delete'
+    end)
+    assert(delete, 'expected a DELETE template')
+    page.actions.open_sql(delete)
+    scratch = vim.api.nvim_win_get_buf(win)
+  end))
   helpers.wait_for('the DELETE template should open', function()
     return scratch ~= nil
   end)
@@ -591,7 +614,36 @@ T['a template selected from another connection runs there from an unbound editor
   eq(helpers.run('SELECT * FROM orders', { conn_id = prod, history = false }).rows, 1)
 end
 
-T['the object picker opens an ERD for a view'] = function()
+T['fzf template selection uses fzf for both tables and templates'] = function()
+  helpers.stub(require('sqmeow.core.schema'), 'collect', function(opts, callback, catalog_only)
+    eq(opts.relation, nil)
+    eq(catalog_only, true)
+    local schema = vim.deepcopy(sample_schema)
+    local another_table = vim.deepcopy(schema.tables[1])
+    another_table.relation = 'customers'
+    schema.tables[2] = another_table
+    callback(schema)
+    return true
+  end)
+  local calls = {}
+  helpers.stub(package.loaded, 'fzf-lua', {
+    fzf_exec = function(lines, opts)
+      calls[#calls + 1] = { lines = lines, opts = opts }
+    end,
+  })
+  assert(require('sqmeow.pickers.fzf_lua').template())
+  helpers.wait_for('fzf should open the table picker', function()
+    return calls[1] ~= nil
+  end)
+  eq(calls[1].opts.prompt, 'Select Relation for SQL Template [dev]> ')
+  calls[1].opts.actions.enter.fn({ calls[1].lines[1] })
+  helpers.wait_for('fzf should open the template picker', function()
+    return calls[2] ~= nil
+  end)
+  eq(calls[2].opts.prompt, 'SQL Template [orders]> ')
+end
+
+T['the search API can open an ERD for a view'] = function()
   local erd = require('sqmeow.ui.erd')
   local id = helpers.connect('sqlite::memory:', { name = 'picker-view' })
   MiniTest.finally(function()
@@ -603,12 +655,11 @@ T['the object picker opens an ERD for a view'] = function()
     helpers.run('CREATE VIEW orders AS SELECT 1 AS id', { conn_id = id, history = false }).state,
     'done'
   )
-  helpers.stub(vim.ui, 'select', function(items, _, choose)
-    choose(vim.iter(items):find(function(item)
-      return item.kind == 'view' or item.label == 'Open ERD'
-    end))
-  end)
-  assert(require('sqmeow.api.view').find({ conn_id = id, picker = 'select' }))
+  assert(require('sqmeow.api.view').find({ conn_id = id }, function(page, err)
+    assert(page, err)
+    eq(page.items[1].kind, 'view')
+    page.actions.open_erd(page.items[1])
+  end))
   helpers.wait_for('the selected view should be drawn', function()
     local view = erd.state()
     return view ~= nil and view.drawing ~= nil
@@ -619,13 +670,16 @@ T['the object picker opens an ERD for a view'] = function()
   eq(relations[1].kind, 'view')
 end
 
-T['config.validate validates ui.picker values'] = function()
+T['search and templates have no default drawer mapping or global picker setting'] = function()
   local config = require('sqmeow.config')
-  for _, value in ipairs({ 'auto', 'snacks', 'telescope', 'fzf-lua', 'select' }) do
-    eq(config.validate({ ui = { picker = value } }), {})
-  end
-  local errs = config.validate({ ui = { picker = 'invalid' } })
-  eq(#errs, 1)
+  eq(config.validate({ ui = { picker = 'telescope' } }), { 'unknown option `ui.picker`' })
+  local has_picker_key = vim.iter(require('sqmeow.keymap').resolve('drawer')):any(function(entry)
+    return entry.action == 'find'
+      or entry.action == 'template'
+      or vim.tbl_contains(entry.lhs, 'F')
+      or vim.tbl_contains(entry.lhs, 'T')
+  end)
+  eq(has_picker_key, false)
 end
 
 return T
