@@ -1,9 +1,18 @@
 [tools]
 cargo-zigbuild = "latest"
+git-cliff = "latest"
+goreleaser = "latest"
 hk = "latest"
 lua-language-server = "latest"
 neovim = "0.13"
-rust = "stable"
+rust = { version = "stable", targets = [
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+] }
 stylua = "latest"
 zig = "latest"
 
