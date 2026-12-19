@@ -1,7 +1,6 @@
 [tools]
 cargo-zigbuild = "latest"
 "cargo:cargo-xwin" = "latest"
-git-cliff = "latest"
 goreleaser = "latest"
 hk = "latest"
 lua-language-server = "latest"
