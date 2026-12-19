@@ -26,3 +26,6 @@ run = "stylua --check ."
 
 [tasks.lint-rust]
 run = "cargo clippy"
+
+[tasks.stylecheck-rust]
+run = "cargo fmt --check"
