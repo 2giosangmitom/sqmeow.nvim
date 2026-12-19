@@ -1,37 +1,4 @@
 [package]
 name = "sqmeow-core"
-description = "Database engine backing the sqmeow.nvim editor plugin"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
-
-[[bin]]
-name = "sqmeow-core"
-path = "src/main.rs"
-
-[dependencies]
-sqmeow-db.workspace = true
-sqmeow-adapters.workspace = true
-
-rmpv.workspace = true
-thiserror.workspace = true
-tokio = { workspace = true, features = [
-  "rt-multi-thread",
-  "macros",
-  "process",
-  "sync",
-  "time",
-  "net",
-  "io-util",
-] }
-tokio-util.workspace = true
-tracing.workspace = true
-tracing-subscriber.workspace = true
-toml.workspace = true
-dotenvy.workspace = true
-
-# Forward to sqmeow-adapters to bundle SQLite and DuckDB in release archives.
-[features]
-bundled = ["sqmeow-adapters/bundled"]

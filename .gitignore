@@ -1,7 +1,1 @@
-/target
-/doc/tags
-*.so
-*.dylib
-*.dll
-/.tests
-.env
+target/

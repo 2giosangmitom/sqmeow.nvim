@@ -1,21 +1,13 @@
 {
-  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
   "runtime": {
     "version": "LuaJIT",
-    "path": ["?.lua", "?/init.lua", "lua/?.lua", "lua/?/init.lua"]
+    "path": ["lua/?.lua", "lua/?/init.lua"]
   },
   "diagnostics": {
-    "enable": true,
-    "globals": ["vim"]
+    "enable": true
   },
   "workspace": {
-    "library": [
-      "$VIMRUNTIME",
-      "${3rd}/luv/library",
-      ".tests/data/nvim/lazy/mini.nvim/lua",
-      ".tests/data/nvim/lazy/nui.nvim/lua"
-    ],
-    "checkThirdParty": false,
-    "ignoreDir": [".tests", "target"]
+    "library": ["$VIMRUNTIME"],
+    "ignoreDir": ["deps"]
   }
 }
