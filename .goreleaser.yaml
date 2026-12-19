@@ -1,28 +1,45 @@
 version: 2
 
 builds:
-  - builder: rust
+  - id: sqmeow-core-zig
+    builder: rust
+    binary: sqmeow-core
     flags:
       - --release
+      - --package=sqmeow-core
     targets:
       - x86_64-unknown-linux-musl
       - aarch64-unknown-linux-musl
       - x86_64-apple-darwin
       - aarch64-apple-darwin
+
+  - id: sqmeow-core-win
+    builder: rust
+    tool: cargo-xwin
+    command: build
+    binary: sqmeow-core
+    flags:
+      - --release
+      - --package=sqmeow-core
+    targets:
       - x86_64-pc-windows-msvc
       - aarch64-pc-windows-msvc
 
 archives:
-  - formats: [tar.gz]
-    name_template: >-
-      {{ .ProjectName }}_
-      {{- title .Os }}_
-      {{- if eq .Arch "amd64" }}x86_64
-      {{- else if eq .Arch "386" }}i386
-      {{- else }}{{ .Arch }}{{ end }}
+  - ids:
+      - sqmeow-core-zig
+      - sqmeow-core-win
+    formats:
+      - tar.gz
+    name_template: "{{ .Binary }}-{{ .Target }}"
     format_overrides:
       - goos: windows
-        formats: [zip]
+        formats:
+          - zip
 
 changelog:
   disable: true
+
+checksum:
+  split: true
+  algorithm: sha256
