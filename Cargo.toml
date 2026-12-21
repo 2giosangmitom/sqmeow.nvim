@@ -2,6 +2,7 @@
 version = "4.0.0"
 edition = "2024"
 repository = "https://github.com/2giosangmitom/sqmeow.nvim"
+license-file = "LICENSE"
 
 [workspace]
 resolver = "3"

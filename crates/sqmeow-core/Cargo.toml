@@ -1,5 +1,7 @@
 [package]
 name = "sqmeow-core"
+description = "Core engine for sqmeow.nvim"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license-file.workspace = true
