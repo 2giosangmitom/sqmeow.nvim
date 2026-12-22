@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+
+if [ ! -d "deps" ]; then
+  mkdir "deps"
+else
+  rm -rf "deps"
+fi
+
+git clone https://github.com/bluebird75/luaunit.git deps/luaunit
+git clone https://github.com/nvim-mini/mini.doc.git deps/mini.doc
