@@ -429,6 +429,12 @@ for _, name in ipairs({
   end
 end
 
+for _, name in ipairs({ 'next_tab', 'prev_tab', 'close_tab', 'pick_tab', 'pick_close_tab' }) do
+  M.actions[name] = function()
+    return require('sqmeow.ui.result').actions[name]()
+  end
+end
+
 --- Bind the scratchpad's keys in a buffer.
 ---@param target integer
 ---@param connection string|nil The database this buffer runs against, whatever else is active.

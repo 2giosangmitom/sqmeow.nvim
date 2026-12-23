@@ -53,6 +53,27 @@ function M.execute(sql, opts)
   if sql:match('^%s*$') then
     return nil, 'there is nothing to run'
   end
+
+  local tab_key = opts.tab_key
+  local tab_title = opts.tab_title
+  if not tab_key then
+    if opts.source_buf and vim.api.nvim_buf_is_valid(opts.source_buf) then
+      tab_key = 'query:' .. opts.source_buf
+    else
+      tab_key = 'query'
+    end
+  end
+  if not tab_title then
+    if opts.source_buf and vim.api.nvim_buf_is_valid(opts.source_buf) then
+      local name = vim.api.nvim_buf_get_name(opts.source_buf)
+      tab_title = name ~= '' and vim.fn.fnamemodify(name, ':t') or ''
+    end
+    if not tab_title or tab_title == '' then
+      tab_title = 'Query · ' .. connection.name
+    end
+  end
+  local result = require('sqmeow.ui.result')
+  local destination_id = result.call_id_for_key(tab_key)
   -- Selections still use parameter declarations from their scratchpad header.
   local parameter_source = opts.parameter_source
   if not parameter_source and opts.source_buf and vim.api.nvim_buf_is_valid(opts.source_buf) then
@@ -105,10 +126,12 @@ function M.execute(sql, opts)
       return nil, 'waiting for parameter values'
     end
   end
-  -- Settle staged edits before replacing the result.
-  if require('sqmeow.ui.edit').settle(function()
-    M.execute(sql, opts)
-  end) then
+  -- Settle staged edits before replacing the destination result.
+  if
+    require('sqmeow.ui.edit').settle(function()
+      M.execute(sql, opts)
+    end, destination_id)
+  then
     return nil, 'waiting for a decision about the staged changes'
   end
 
@@ -135,7 +158,6 @@ function M.execute(sql, opts)
     end
   end
 
-  local result = require('sqmeow.ui.result')
   result.open()
 
   -- Archive rows only if this query is logged and history persistence is on.
@@ -170,8 +192,10 @@ function M.execute(sql, opts)
     statement = sql,
     history = recorded,
     archive = archive,
+    tab_key = tab_key,
+    tab_title = tab_title,
   }
-  result.update_winbar(state.call)
+  result.render(state.call)
   return call_id
 end
 

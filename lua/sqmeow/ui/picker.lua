@@ -223,11 +223,23 @@ local function preview_table(schema, tbl, grid_only)
     })
   end
 
-  require('sqmeow.api.connection').use(schema.conn_id)
-  require('sqmeow.api.query').execute(
-    statement,
-    { conn_id = schema.conn_id, history = false, source_buf = source_buf }
+  local label = tbl.schema and (tbl.schema .. '.' .. tbl.relation) or tbl.relation
+  local tab_key = ('table:%s:%s:%s'):format(
+    tostring(schema.conn_id),
+    tostring(tbl.schema or ''),
+    label
   )
+  if grid_only and require('sqmeow.ui.result').focus_tab(tab_key) then
+    return
+  end
+  require('sqmeow.api.connection').use(schema.conn_id)
+  require('sqmeow.api.query').execute(statement, {
+    conn_id = schema.conn_id,
+    history = false,
+    source_buf = source_buf,
+    tab_key = tab_key,
+    tab_title = tbl.relation,
+  })
 end
 
 -- Shared action names and keys, filtered to those available in the current picker.

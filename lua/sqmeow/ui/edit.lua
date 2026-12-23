@@ -4,50 +4,73 @@ local M = {}
 
 local utils = require('sqmeow.core.utils')
 
---- `updates[row][column]` is the new value: a string, `vim.NIL` for `NULL`, or `{ sql = expression }`.
---- Zero-based indices.
-local updates = {}
---- `deletes[row]` is true for a row to delete.
-local deletes = {}
---- New rows, each `[column] = value`.
-local inserts = {}
---- What undoes each change, most recent last.
-local history = {}
+--- Staged edits by call id: `updates[row][column]`, `deletes[row]`, `inserts[column]`, and `history`.
+local stores = {}
 
 --- The float being typed in, or the review, whichever is open.
 local popup = nil
+local popup_call_id = nil
+
+local function active_id()
+  local call = require('sqmeow.core.state').call
+  return call and call.call_id or 0
+end
+
+local function bucket(call_id, create)
+  call_id = call_id or active_id()
+  local store = stores[call_id]
+  if not store and create ~= false then
+    store = { updates = {}, deletes = {}, inserts = {}, history = {} }
+    stores[call_id] = store
+  end
+  return store
+end
 
 local function close()
   local closing = popup
   popup = nil
+  popup_call_id = nil
   if closing then
     closing:unmount()
   end
 end
 
-local function remember(undo)
-  table.insert(history, undo)
+local function remember(store, undo)
+  table.insert(store.history, undo)
 end
 
 local function redraw()
   require('sqmeow.ui.result').redraw()
 end
 
+--- Forget staged edits of results the engine no longer holds.
+function M.forget()
+  stores = {}
+  close()
+end
+
 --- How many changes are staged.
+---@param call_id integer|nil Defaults to the active result.
 ---@return integer
-function M.count()
-  local total = #inserts
-  for _, cells in pairs(updates) do
+function M.count(call_id)
+  local store = bucket(call_id, false)
+  if not store then
+    return 0
+  end
+  local total = #store.inserts
+  for _, cells in pairs(store.updates) do
     total = total + vim.tbl_count(cells)
   end
-  return total + vim.tbl_count(deletes)
+  return total + vim.tbl_count(store.deletes)
 end
 
 --- Ask what to do with staged changes before something would drop them.
 ---@param continue fun() Runs once they are discarded.
+---@param call_id integer|nil Defaults to the active result.
 ---@return boolean asked False when nothing is staged, so the caller goes ahead now.
-function M.settle(continue)
-  local staged = M.count()
+function M.settle(continue, call_id)
+  local id = call_id or active_id()
+  local staged = M.count(id)
   if staged == 0 then
     return false
   end
@@ -55,7 +78,7 @@ function M.settle(continue)
     prompt = ('%d staged change%s would be lost'):format(staged, staged == 1 and '' or 's'),
   }, function(choice)
     if choice == 'Discard them' then
-      M.reset()
+      M.reset(id)
       require('sqmeow.ui.result').redraw()
       continue()
     elseif choice == 'Review them' then
@@ -65,22 +88,30 @@ function M.settle(continue)
   return true
 end
 
---- Forget every staged change.
+--- Forget staged changes for one result, or all when no id is given.
+---@param call_id integer|nil Defaults to the active result.
 ---@return integer dropped How many there were.
-function M.reset()
-  local dropped = M.count()
-  updates, deletes, inserts, history = {}, {}, {}, {}
-  close()
+function M.reset(call_id)
+  if call_id == nil then
+    call_id = active_id()
+  end
+  local dropped = M.count(call_id)
+  stores[call_id] = nil
+  if popup_call_id == call_id or popup_call_id == nil then
+    close()
+  end
   return dropped
 end
 
 --- The staged value of a cell, if it has one.
 ---@param row integer Zero-based row of the result.
 ---@param column integer Zero-based column.
+---@param call_id integer|nil Defaults to the active result.
 ---@return any value A string, or `vim.NIL`.
 ---@return boolean staged
-function M.staged(row, column)
-  local cells = updates[row]
+function M.staged(row, column, call_id)
+  local store = bucket(call_id, false)
+  local cells = store and store.updates[row]
   if cells and cells[column] ~= nil then
     return cells[column], true
   end
@@ -89,35 +120,43 @@ end
 
 --- Whether a row has a staged cell.
 ---@param row integer
+---@param call_id integer|nil Defaults to the active result.
 ---@return boolean
-function M.changed(row)
-  return updates[row] ~= nil and next(updates[row]) ~= nil
+function M.changed(row, call_id)
+  local store = bucket(call_id, false)
+  return store ~= nil and store.updates[row] ~= nil and next(store.updates[row]) ~= nil
 end
 
 --- Whether a row is staged for deletion.
 ---@param row integer
+---@param call_id integer|nil Defaults to the active result.
 ---@return boolean
-function M.deleted(row)
-  return deletes[row] == true
+function M.deleted(row, call_id)
+  local store = bucket(call_id, false)
+  return store ~= nil and store.deletes[row] == true
 end
 
 --- The rows staged to be added, each `[column] = value` with zero-based columns.
+---@param call_id integer|nil Defaults to the active result.
 ---@return table[]
-function M.inserts()
-  return inserts
+function M.inserts(call_id)
+  local store = bucket(call_id, false)
+  return store and store.inserts or {}
 end
 
 --- Stage a new value for a cell of a row the result holds, or of a new row.
 ---@param target { row: integer|nil, insert: integer|nil } Which row: `row` in the result, or the `insert`th new one.
 ---@param column integer Zero-based.
 ---@param value any A string, or `vim.NIL` for `NULL`.
-function M.set(target, column, value)
+---@param call_id integer|nil Defaults to the active result.
+function M.set(target, column, value, call_id)
+  local store = bucket(call_id, true)
   local cells
   if target.insert then
-    cells = inserts[target.insert]
+    cells = store.inserts[target.insert]
   else
-    updates[target.row] = updates[target.row] or {}
-    cells = updates[target.row]
+    store.updates[target.row] = store.updates[target.row] or {}
+    cells = store.updates[target.row]
   end
   if not cells then
     return
@@ -125,10 +164,10 @@ function M.set(target, column, value)
 
   local previous = cells[column]
   cells[column] = value
-  remember(function()
+  remember(store, function()
     cells[column] = previous
     if target.row and vim.tbl_isempty(cells) then
-      updates[target.row] = nil
+      store.updates[target.row] = nil
     end
   end)
   redraw()
@@ -136,18 +175,22 @@ end
 
 --- Stage a new row.
 ---@param values table|nil `[column] = value` to start it with.
-function M.add_row(values)
-  table.insert(inserts, values or {})
-  local added = #inserts
-  remember(function()
-    table.remove(inserts, added)
+---@param call_id integer|nil Defaults to the active result.
+function M.add_row(values, call_id)
+  local store = bucket(call_id, true)
+  table.insert(store.inserts, values or {})
+  local added = #store.inserts
+  remember(store, function()
+    table.remove(store.inserts, added)
   end)
   redraw()
 end
 
 --- Stage rows for deletion, or take them back out when every one of them already was.
 ---@param targets { row: integer|nil, insert: integer|nil }[]
-function M.toggle_delete(targets)
+---@param call_id integer|nil Defaults to the active result.
+function M.toggle_delete(targets, call_id)
+  local store = bucket(call_id, true)
   local rows, added = {}, {}
   for _, target in ipairs(targets) do
     if target.insert then
@@ -158,13 +201,13 @@ function M.toggle_delete(targets)
   end
 
   local keep = #rows > 0 and vim.iter(rows):all(function(row)
-    return deletes[row]
+    return store.deletes[row]
   end)
   local before = {}
   for _, row in ipairs(rows) do
     -- Store `false` to remember that the row was not deleted.
-    before[row] = deletes[row] or false
-    deletes[row] = (not keep) or nil
+    before[row] = store.deletes[row] or false
+    store.deletes[row] = (not keep) or nil
   end
 
   -- Remove higher indices first to keep lower indices stable.
@@ -173,24 +216,26 @@ function M.toggle_delete(targets)
   end)
   local removed = {}
   for _, index in ipairs(added) do
-    table.insert(removed, { index = index, row = table.remove(inserts, index) })
+    table.insert(removed, { index = index, row = table.remove(store.inserts, index) })
   end
 
-  remember(function()
+  remember(store, function()
     for row, was in pairs(before) do
-      deletes[row] = was or nil
+      store.deletes[row] = was or nil
     end
     for position = #removed, 1, -1 do
-      table.insert(inserts, removed[position].index, removed[position].row)
+      table.insert(store.inserts, removed[position].index, removed[position].row)
     end
   end)
   redraw()
 end
 
 --- Undo the most recent change.
+---@param call_id integer|nil Defaults to the active result.
 ---@return boolean undone
-function M.undo()
-  local undo = table.remove(history)
+function M.undo(call_id)
+  local store = bucket(call_id, false)
+  local undo = store and table.remove(store.history)
   if not undo then
     return false
   end
@@ -200,8 +245,10 @@ function M.undo()
 end
 
 --- The staged changes, shaped the way the engine's `plan` reads them.
+---@param call_id integer|nil Defaults to the active result.
 ---@return table
-function M.changes()
+function M.changes(call_id)
+  local store = bucket(call_id, false) or { updates = {}, deletes = {}, inserts = {} }
   local function cells(values)
     local list = {}
     for column, value in pairs(values) do
@@ -219,17 +266,17 @@ function M.changes()
   end
 
   local planned = { updates = {}, deletes = {}, inserts = {} }
-  for row, values in pairs(updates) do
+  for row, values in pairs(store.updates) do
     table.insert(planned.updates, { row = row, cells = cells(values) })
   end
   table.sort(planned.updates, function(a, b)
     return a.row < b.row
   end)
-  for row in pairs(deletes) do
+  for row in pairs(store.deletes) do
     table.insert(planned.deletes, row)
   end
   table.sort(planned.deletes)
-  for _, values in ipairs(inserts) do
+  for _, values in ipairs(store.inserts) do
     table.insert(planned.inserts, cells(values))
   end
   return planned
@@ -245,10 +292,11 @@ end
 local function current_text(call, target, column)
   local value, staged
   if target.insert then
-    value = (inserts[target.insert] or {})[column]
+    local store = bucket(call.call_id, false)
+    value = ((store and store.inserts[target.insert]) or {})[column]
     staged = value ~= nil
   else
-    value, staged = M.staged(target.row, column)
+    value, staged = M.staged(target.row, column, call.call_id)
   end
   if staged then
     if type(value) == 'table' then
@@ -320,6 +368,7 @@ function M.edit_cell(target, sql)
   local lines = vim.split(text or '', '\n', { plain = true })
 
   close()
+  popup_call_id = call.call_id
   popup = nui.Popup({
     enter = true,
     focusable = true,
@@ -359,11 +408,11 @@ function M.edit_cell(target, sql)
     close()
     if sql then
       if vim.trim(value) ~= '' then
-        M.set(target, target.column, { sql = value })
+        M.set(target, target.column, { sql = value }, call.call_id)
       end
       return
     end
-    M.set(target, target.column, value)
+    M.set(target, target.column, value, call.call_id)
   end
 
   popup:map('n', '<CR>', save, { nowait = true })
@@ -445,19 +494,26 @@ end
 --- What happened to applied statements.
 ---@param payload { conn_id: integer, statements: integer, error: string|nil }
 function M.on_applied(payload)
+  local applied_id = applying
   applying = nil
   if payload.error then
     redraw()
     return utils.notify(payload.error, vim.log.levels.ERROR)
   end
 
-  M.reset()
+  if applied_id then
+    M.reset(applied_id)
+  end
   utils.notify(
     ('applied %d statement%s'):format(payload.statements, payload.statements == 1 and '' or 's')
   )
 
   local call = require('sqmeow.core.state').call
-  if call and call.conn_id == payload.conn_id then
+  if
+    call
+    and call.conn_id == payload.conn_id
+    and (not applied_id or call.call_id == applied_id)
+  then
     require('sqmeow.ui.result').rerun(nil, true)
   end
 end
@@ -489,6 +545,7 @@ function M.review()
   end
 
   close()
+  popup_call_id = call.call_id
   local opened, open_err = require('sqmeow.ui.popup').open({
     title = (' Review %d change%s '):format(M.count(), M.count() == 1 and '' or 's'),
     bottom = ' <C-s> apply   q back ',
@@ -513,6 +570,7 @@ function M.review()
     return utils.notify(open_err or 'could not open the popup', vim.log.levels.ERROR)
   end
   popup = opened
+  popup_call_id = call.call_id
 end
 
 return M

@@ -1007,11 +1007,25 @@ local function preview(in_editor)
     source_buf = target_buf
   end
 
+  local parts = (node.path and #node.path > 0) and node.path or { node.name or 'table' }
+  local label = table.concat(parts, '.')
+  local name = node.name or parts[#parts] or 'table'
+  local tab_key = ('table:%d:%s'):format(node.conn_id, label)
+  if not in_editor and require('sqmeow.ui.result').focus_tab(tab_key) then
+    return
+  end
+
   require('sqmeow.api.connection').use(node.conn_id)
   require('sqmeow.api.query').execute(
     statement,
     -- Omit plugin-generated preview queries from history.
-    { conn_id = node.conn_id, history = false, source_buf = source_buf }
+    {
+      conn_id = node.conn_id,
+      history = false,
+      source_buf = source_buf,
+      tab_key = tab_key,
+      tab_title = name,
+    }
   )
 end
 

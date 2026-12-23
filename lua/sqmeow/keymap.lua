@@ -142,6 +142,11 @@ M.defaults = {
     },
     { action = 'next_result', lhs = ']r', desc = "Show the next statement's result" },
     { action = 'prev_result', lhs = '[r', desc = "Show the previous statement's result" },
+    { action = 'next_tab', lhs = ']t', desc = 'Show the next result tab' },
+    { action = 'prev_tab', lhs = '[t', desc = 'Show the previous result tab' },
+    { action = 'close_tab', lhs = 'T', desc = 'Close this result tab' },
+    { action = 'pick_tab', lhs = 'gt', desc = 'Pick a result tab to show' },
+    { action = 'pick_close_tab', lhs = 'gT', desc = 'Pick a result tab to close' },
     -- Keep `e` available for the word motion.
     { action = 'export', lhs = 'x', desc = 'Export the result to a file' },
     { action = 'export_selection', lhs = 'x', mode = 'x', desc = 'Export the selected rows' },
@@ -296,6 +301,11 @@ M.defaults = {
     { action = 'cancel', lhs = '<C-c>', desc = 'Stop the running query' },
     { action = 'next_result', lhs = ']r', desc = "Show the next statement's result" },
     { action = 'prev_result', lhs = '[r', desc = "Show the previous statement's result" },
+    { action = 'next_tab', lhs = ']t', desc = 'Show the next result tab' },
+    { action = 'prev_tab', lhs = '[t', desc = 'Show the previous result tab' },
+    { action = 'close_tab', lhs = 'T', desc = 'Close this result tab' },
+    { action = 'pick_tab', lhs = 'gt', desc = 'Pick a result tab to show' },
+    { action = 'pick_close_tab', lhs = 'gT', desc = 'Pick a result tab to close' },
   },
 }
 
