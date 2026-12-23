@@ -1,0 +1,10 @@
+[package]
+name = "sqmeow-adapter-postgres"
+description = "PostgreSQL adapter for sqmeow.nvim"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
+sqmeow-adapter = { path = "../sqmeow-adapter" }

@@ -6,4 +6,10 @@ license-file = "LICENSE"
 
 [workspace]
 resolver = "3"
-members = ["crates/sqmeow-core"]
+members = ["crates/sqmeow-adapter", "crates/sqmeow-adapter-clickhouse", "crates/sqmeow-adapter-duckdb", "crates/sqmeow-adapter-mongodb", "crates/sqmeow-adapter-mysql", "crates/sqmeow-adapter-postgres", "crates/sqmeow-adapter-redis", "crates/sqmeow-adapter-scylladb", "crates/sqmeow-adapter-snowflake", "crates/sqmeow-adapter-sqlite", "crates/sqmeow-adapter-sqlserver", "crates/sqmeow-adapter-surrealdb","crates/sqmeow-core"]
+
+[workspace.dependencies]
+tokio = "1.55.0"
+
+[profile.dev]
+debug = "line-tables-only"

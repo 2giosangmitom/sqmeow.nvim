@@ -1,0 +1,9 @@
+[package]
+name = "sqmeow-adapter-sqlserver"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
+sqmeow-adapter = { path = "../sqmeow-adapter" }
