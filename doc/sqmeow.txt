@@ -82,6 +82,7 @@ Windows and engine:
   :Sqmeow toggle              Show or hide drawer and result windows.
   :Sqmeow drawer              Open the drawer.
   :Sqmeow open / close        Show or hide the result window.
+  :Sqmeow close_editor        Close the temporary editor and return to its buffer.
   :Sqmeow float               Toggle result between split and float.
   :Sqmeow diagram [tbl] [hops]
                               Open schema or table ER diagram.
@@ -675,6 +676,7 @@ editor
  T               Close this result tab
  gt              Pick a result tab to show
  gT              Pick a result tab to close
+ <leader>q       Close this temporary editor or window
 Type ~
 `(table<string, sqmeow.Keymap[]>)`
 
@@ -1247,6 +1249,13 @@ Open the result window (uses `'winfixbuf'` on Neovim 0.11+).
                                                        *sqmeow.api.view.close()*
                            `sqmeow.api.view.close`()
 Close the result window.
+
+------------------------------------------------------------------------------
+                                                *sqmeow.api.view.close_editor()*
+                        `sqmeow.api.view.close_editor`()
+Close the current temporary editor, returning to the buffer it replaced.
+Return ~
+`(boolean)` closed
 
 ------------------------------------------------------------------------------
                                                       *sqmeow.api.view.reopen()*

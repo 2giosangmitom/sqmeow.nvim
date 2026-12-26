@@ -438,6 +438,12 @@ function M.close()
   require('sqmeow.ui.result').close()
 end
 
+--- Close the current temporary editor, returning to the buffer it replaced.
+---@return boolean closed
+function M.close_editor()
+  return require('sqmeow.ui.editor').close()
+end
+
 --- Reopen a result from query history.
 ---@param call_id integer From the query log.
 function M.reopen(call_id)

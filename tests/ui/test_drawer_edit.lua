@@ -341,6 +341,70 @@ T['preserves connection editing'] = function()
   eq(edited, spec)
 end
 
+T['closes a temporary editor back to the buffer it replaced'] = function()
+  setup()
+  local origin = helpers.temp_buf({ '-- original file' })
+  vim.api.nvim_set_current_buf(origin)
+  cache_columns({ { name = 'email', type_name = 'text' } })
+  drawer.actions.edit()
+  local temp = vim.api.nvim_get_current_buf()
+  eq(temp == origin, false)
+  eq(vim.b[temp].sqmeow_temp_editor, true)
+  helpers.contains(vim.wo.winbar, 'dev')
+
+  eq(require('sqmeow.api.view').close_editor(), true)
+  eq(vim.api.nvim_get_current_buf(), origin)
+  eq(vim.wo.winbar, '')
+  eq(require('sqmeow.api.view').close_editor(), false)
+
+  drawer.actions.edit()
+  eq(vim.b.sqmeow_temp_editor, true)
+  vim.cmd('Sqmeow close_editor')
+  eq(vim.api.nvim_get_current_buf(), origin)
+  eq(vim.wo.winbar, '')
+end
+
+T['keeps a fallback window when quitting the last temporary editor window'] = function()
+  local script = vim.fn.tempname() .. '.lua'
+  vim.fn.writefile({
+    'vim.opt.rtp:prepend(vim.fn.getcwd())',
+    "local editor = require('sqmeow.ui.editor')",
+    'local origin = vim.api.nvim_create_buf(true, false)',
+    "vim.api.nvim_buf_set_lines(origin, 0, -1, false, { 'origin' })",
+    'vim.api.nvim_set_current_buf(origin)',
+    'local win = vim.api.nvim_get_current_win()',
+    'local temp = vim.api.nvim_create_buf(false, true)',
+    'editor.remember_return(win, temp)',
+    'vim.api.nvim_win_set_buf(win, temp)',
+    'vim.b[temp].sqmeow_temp_editor = true',
+    'editor.setup()',
+    "vim.cmd('quit')",
+    "print('alive', vim.api.nvim_get_current_buf() == origin, vim.fn.winnr('$'))",
+  }, script)
+  MiniTest.finally(function()
+    vim.fn.delete(script)
+  end)
+  local output = vim.fn.system({ 'nvim', '--headless', '--clean', '-u', 'NONE', '-l', script })
+  eq(vim.v.shell_error, 0)
+  eq(vim.trim(output), 'alive true 1')
+end
+
+T['propagates the original buffer across chained temporary editors'] = function()
+  setup()
+  local origin = helpers.temp_buf({ '-- original file' })
+  vim.api.nvim_set_current_buf(origin)
+  cache_columns({ { name = 'email', type_name = 'text' } })
+  drawer.actions.edit()
+  local first = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(first, 0, -1, false, { 'edited template' })
+  drawer.actions.edit()
+  local second = vim.api.nvim_get_current_buf()
+  eq(second == first, false)
+  eq(vim.b[second].sqmeow_return_buf, origin)
+  eq(require('sqmeow.api.view').close_editor(), true)
+  eq(vim.api.nvim_get_current_buf(), origin)
+end
+
 T['preserves preview execution, reuse and modified buffers after sharing setup'] = function()
   setup()
   local executions = {}

@@ -874,6 +874,7 @@ local function show_editor(target, node, text, dialect, connection_name)
   vim.bo[target].modified = false
 
   local editor = require('sqmeow.ui.editor')
+  vim.b[target].sqmeow_temp_editor = true
   editor.attach(target, connection_name or (connection and connection.name))
   local editing_win
   for _, candidate in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
@@ -883,8 +884,10 @@ local function show_editor(target, node, text, dialect, connection_name)
     end
   end
   if not editing_win then
-    editing_win = require('sqmeow.ui.layout').editing_window()
-    vim.api.nvim_win_set_buf(editing_win, target)
+    local layout = require('sqmeow.ui.layout')
+    editing_win = layout.editing_window()
+    editor.remember_return(editing_win, target)
+    layout.set_buffer(editing_win, target)
   end
   vim.api.nvim_set_current_win(editing_win)
   editor.update_winbar()

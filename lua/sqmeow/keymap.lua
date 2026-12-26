@@ -306,6 +306,7 @@ M.defaults = {
     { action = 'close_tab', lhs = 'T', desc = 'Close this result tab' },
     { action = 'pick_tab', lhs = 'gt', desc = 'Pick a result tab to show' },
     { action = 'pick_close_tab', lhs = 'gT', desc = 'Pick a result tab to close' },
+    { action = 'close', lhs = '<leader>q', desc = 'Close this temporary editor or window' },
   },
 }
 

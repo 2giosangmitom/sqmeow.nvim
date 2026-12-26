@@ -408,10 +408,117 @@ function M.project()
   end)
 end
 
+--- Whether a buffer is a temporary editor created by the drawer.
+---@param target integer|nil Defaults to the current buffer.
+---@return boolean
+function M.is_temporary(target)
+  return vim.b[target or 0].sqmeow_temp_editor == true
+end
+
+--- A valid buffer to return to after closing a temporary editor.
+---@param win integer
+---@param buf integer
+---@return integer|nil
+local function return_buffer(win, buf)
+  local origin = vim.w[win].sqmeow_return_buf
+  if not origin and vim.api.nvim_buf_is_valid(buf) then
+    origin = vim.b[buf].sqmeow_return_buf
+  end
+  if
+    type(origin) == 'number'
+    and vim.api.nvim_buf_is_valid(origin)
+    and not M.is_temporary(origin)
+  then
+    return origin
+  end
+  return nil
+end
+
+--- Remember the buffer a temporary editor is replacing in this window.
+---@param win integer
+---@param target integer
+function M.remember_return(win, target)
+  local previous = vim.api.nvim_win_get_buf(win)
+  if previous == target then
+    return
+  end
+  local origin = previous
+  if M.is_temporary(previous) then
+    origin = return_buffer(win, previous)
+  end
+  if origin and vim.api.nvim_buf_is_valid(origin) and not M.is_temporary(origin) then
+    vim.w[win].sqmeow_return_buf = origin
+    vim.b[target].sqmeow_return_buf = origin
+  else
+    vim.w[win].sqmeow_return_buf = nil
+    vim.b[target].sqmeow_return_buf = nil
+  end
+end
+
+--- Close the current temporary editor, returning to the buffer it replaced.
+---@return boolean closed
+function M.close()
+  local win = vim.api.nvim_get_current_win()
+  local buf = vim.api.nvim_win_get_buf(win)
+  if not M.is_temporary(buf) then
+    return false
+  end
+
+  local origin = return_buffer(win, buf)
+  vim.w[win].sqmeow_return_buf = nil
+  vim.b[buf].sqmeow_return_buf = nil
+  if origin then
+    require('sqmeow.ui.layout').set_buffer(win, origin)
+  else
+    require('sqmeow.ui.layout').close_window(win)
+  end
+  M.update_winbar()
+  return true
+end
+
+--- Keep the last temporary editor window from exiting Neovim.
+function M.setup()
+  local group = vim.api.nvim_create_augroup('sqmeow.editor', { clear = true })
+  vim.api.nvim_create_autocmd('QuitPre', {
+    group = group,
+    desc = 'Keep a window open when quitting the last temporary editor',
+    callback = function()
+      local win = vim.api.nvim_get_current_win()
+      local buf = vim.api.nvim_win_get_buf(win)
+      if not M.is_temporary(buf) then
+        return
+      end
+      local tabpage = vim.api.nvim_win_get_tabpage(win)
+      local others = vim.tbl_filter(function(other)
+        return other ~= win and vim.api.nvim_win_get_config(other).relative == ''
+      end, vim.api.nvim_tabpage_list_wins(tabpage))
+      if #others > 0 or #vim.api.nvim_list_tabpages() > 1 then
+        return
+      end
+      local origin = return_buffer(win, buf) or vim.api.nvim_create_buf(true, false)
+      -- Do not enter the new split: `:q` should close the temporary editor instead.
+      local ok = pcall(vim.api.nvim_open_win, origin, false, { split = 'right', win = win })
+      if not ok then
+        vim.cmd('noautocmd rightbelow vsplit')
+        local fallback = vim.api.nvim_get_current_win()
+        require('sqmeow.ui.layout').set_buffer(fallback, origin)
+        if vim.api.nvim_win_is_valid(win) then
+          vim.api.nvim_set_current_win(win)
+        end
+      end
+    end,
+  })
+end
+
 --- Actions the scratchpad's keys are bound to.
 M.actions = {
   help = function()
     require('sqmeow.ui.help').open('editor')
+  end,
+  close = function()
+    if not M.close() then
+      vim.cmd('close')
+    end
   end,
 }
 for _, name in ipairs({
@@ -439,6 +546,7 @@ end
 ---@param target integer
 ---@param connection string|nil The database this buffer runs against, whatever else is active.
 function M.attach(target, connection)
+  M.setup()
   require('sqmeow.keymap').apply('editor', target, M.actions)
   vim.b[target].sqmeow_editor = true
   require('sqmeow.core.state').bind(target, connection)
@@ -474,6 +582,8 @@ function M.update_winbar()
       elseif vim.wo[win].winbar:find('^%%#SqmeowWinbar#') then
         vim.wo[win].winbar = ''
       end
+    elseif vim.wo[win].winbar:find('^%%#SqmeowWinbar#') then
+      vim.wo[win].winbar = ''
     end
   end
 end
