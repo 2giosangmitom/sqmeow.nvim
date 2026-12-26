@@ -676,7 +676,6 @@ editor
  T               Close this result tab
  gt              Pick a result tab to show
  gT              Pick a result tab to close
- <leader>q       Close this temporary editor or window
 Type ~
 `(table<string, sqmeow.Keymap[]>)`
 

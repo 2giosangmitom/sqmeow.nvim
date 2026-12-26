@@ -341,6 +341,17 @@ T['preserves connection editing'] = function()
   eq(edited, spec)
 end
 
+T['leaves temporary editor close unmapped by default but configurable'] = function()
+  local keymap = require('sqmeow.keymap')
+  eq(keymap.lhs('editor', 'close'), nil)
+  MiniTest.finally(function()
+    require('sqmeow.config').apply({})
+  end)
+  require('sqmeow.config').apply({ keymaps = { editor = { close = '<C-q>' } } })
+  eq(keymap.lhs('editor', 'close'), '<C-q>')
+  eq(keymap.problems(), {})
+end
+
 T['closes a temporary editor back to the buffer it replaced'] = function()
   setup()
   local origin = helpers.temp_buf({ '-- original file' })
