@@ -1011,6 +1011,10 @@ local function preview(in_editor)
   local label = table.concat(parts, '.')
   local name = node.name or parts[#parts] or 'table'
   local tab_key = ('table:%d:%s'):format(node.conn_id, label)
+  if source_buf and vim.api.nvim_buf_is_valid(source_buf) then
+    vim.b[source_buf].sqmeow_result_tab_key = tab_key
+    vim.b[source_buf].sqmeow_result_tab_title = name
+  end
   if not in_editor and require('sqmeow.ui.result').focus_tab(tab_key) then
     return
   end

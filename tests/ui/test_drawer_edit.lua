@@ -356,6 +356,8 @@ T['preserves preview execution, reuse and modified buffers after sharing setup']
   helpers.contains(vim.wo.winbar, 'dev')
   eq(executions[1].opts.source_buf, first)
   eq(executions[1].opts.history, false)
+  eq(vim.b[first].sqmeow_result_tab_key, executions[1].opts.tab_key)
+  eq(vim.b[first].sqmeow_result_tab_title, executions[1].opts.tab_title)
   drawer.actions.preview_editor()
   eq(vim.api.nvim_get_current_buf(), first)
   vim.api.nvim_buf_set_lines(first, 0, -1, false, { 'edited preview' })

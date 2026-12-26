@@ -254,6 +254,34 @@ T['buffer bindings override the active connection and reject unavailable targets
   eq(require('sqmeow.api.connection').target().id, primary)
 end
 
+T['preview buffers reuse their relation tab and title when executed'] = function()
+  local buf = helpers.temp_buf({ 'select 1 as one' })
+  vim.api.nvim_buf_set_name(buf, '[Preview: game_alias]')
+  vim.b[buf].sqmeow_result_tab_key = 'table:1:main.game_alias'
+  vim.b[buf].sqmeow_result_tab_title = 'game_alias'
+  local id = assert(require('sqmeow.api.query').execute('select 1 as one', {
+    source_buf = buf,
+    conn_id = primary,
+  }))
+  helpers.wait_for('the preview query should finish', function()
+    return state.call.call_id == id and state.call.state == 'done'
+  end)
+  eq(state.call.tab_key, 'table:1:main.game_alias')
+  eq(state.call.tab_title, 'game_alias')
+
+  vim.b[buf].sqmeow_result_tab_key = nil
+  vim.b[buf].sqmeow_result_tab_title = nil
+  local fallback = assert(require('sqmeow.api.query').execute('select 1 as one', {
+    source_buf = buf,
+    conn_id = primary,
+  }))
+  helpers.wait_for('the edited preview query should finish', function()
+    return state.call.call_id == fallback and state.call.state == 'done'
+  end)
+  eq(state.call.tab_key, 'query:' .. buf)
+  eq(state.call.tab_title, 'game_alias')
+end
+
 T['disconnect disables refresh but retains local result capabilities'] = function()
   local id = helpers.connect('sqlite::memory:', { name = 'capability-check' })
   local summary = run('select 1 as value', { conn_id = id })
