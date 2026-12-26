@@ -3,20 +3,49 @@
 local M = {}
 
 local utils = require('sqmeow.core.utils')
+local icons = require('sqmeow.core.icons')
 local Table = require('sqmeow.ui.table')
 
-local buf = nil
 local win = nil
 --- The float the grid is in, when it is not in its split.
 local popup = nil
 --- The sticky header window when scrolling down. It shows the grid's own buffer.
 local sticky_win = nil
+--- Table-info line highlights.
+local info_ns = vim.api.nvim_create_namespace('sqmeow-info')
 
---- The rows on screen, their offset in the view, and their result indices.
-local page = { offset = 0, rows = {}, indices = {} }
+---@class sqmeow.TabView
+---@field topline integer|nil
+---@field lnum integer|nil
 
---- Content widths seen on loaded pages of the current result, excluding NULL labels.
-local content_widths = {}
+---@class sqmeow.ResultTab
+---@field key string|nil
+---@field title string|nil
+---@field buf integer
+---@field call sqmeow.CallSummary|nil
+---@field page { offset: integer, rows: table[], indices: integer[] }
+---@field content_widths table<integer, integer>
+---@field has_grid boolean
+---@field info_line boolean
+---@field loaded integer|nil The call id whose page is currently loaded.
+---@field view sqmeow.TabView|nil Saved window view when inactive.
+---@field needs_render boolean|nil
+
+--- Open result tabs, in creation order, and the active one.
+---@type sqmeow.ResultTab[]
+local tabs = {}
+---@type sqmeow.ResultTab|nil
+local current = nil
+local tab_seq = 0
+
+--- Letters the winbar shows while picking a tab, and what each letter selects.
+local PICK_KEYS = 'abcdefghijklmnopqrstuvwxyz'
+local pick_action = nil
+local pick_targets = {}
+
+local function blank_page()
+  return { offset = 0, rows = {}, indices = {} }
+end
 
 --- How each result is shown, by call id.
 local specs = {}
@@ -26,8 +55,6 @@ local view_summaries = {}
 --- Page/cursor bookmarks awaiting local filtering after a refresh.
 local resuming_views = {}
 
---- The call the grid was last drawn for, which tells a new result from the same one redrawn.
-local drawn = nil
 --- A view to put on the next result, and the call it is waiting for.
 local carried, pending = nil, nil
 --- Where the page and cursor were, for the next result to open at.
@@ -42,11 +69,194 @@ local NAMESPACE = vim.api.nvim_create_namespace('sqmeow')
 --- The table grid, lazily created on the first draw.
 local tbl = nil
 
---- Whether the last draw rendered a table grid with column headers.
-local has_grid = false
+-- Forward declarations used by autocommands.
+local update_sticky, close_sticky
+local clear_hover
+local hover_close
+
+---@return sqmeow.ResultTab
+local function new_tab()
+  tab_seq = tab_seq + 1
+  local handle = require('sqmeow.ui.buffer').scratch('sqmeow://result/' .. tab_seq, 'sqmeow-result')
+  local tab = {
+    key = nil,
+    title = 'Result',
+    buf = handle,
+    call = nil,
+    page = blank_page(),
+    content_widths = {},
+    has_grid = false,
+    info_line = false,
+    loaded = nil,
+    view = nil,
+  }
+  table.insert(tabs, tab)
+  current = tab
+  require('sqmeow.keymap').apply('result', handle, M.actions)
+
+  local group = vim.api.nvim_create_augroup('sqmeow_result_' .. handle, { clear = true })
+  vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI', 'BufEnter' }, {
+    group = group,
+    buffer = handle,
+    callback = function()
+      if current and current.buf == handle then
+        M.update_winbar(require('sqmeow.core.state').call)
+        update_sticky()
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd('WinScrolled', {
+    group = group,
+    callback = function()
+      if win and current and utils.shows(win, current.buf) then
+        update_sticky()
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd('VimResized', {
+    group = group,
+    callback = function()
+      if win and current and utils.shows(win, current.buf) then
+        update_sticky()
+        M.update_winbar(require('sqmeow.core.state').call)
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd('WinClosed', {
+    group = group,
+    callback = function(args)
+      if win and (tonumber(args.match) == win or args.match == tostring(win)) then
+        close_sticky()
+        clear_hover()
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd({ 'BufHidden', 'BufDelete', 'BufUnload' }, {
+    group = group,
+    buffer = handle,
+    callback = close_sticky,
+  })
+  return tab
+end
+
+---@return sqmeow.ResultTab
+local function ensure_tab()
+  if current and current.buf and utils.buf_valid(current.buf) then
+    return current
+  end
+  if current then
+    for index, tab in ipairs(tabs) do
+      if tab == current then
+        table.remove(tabs, index)
+        break
+      end
+    end
+  end
+  return new_tab()
+end
+
+local function default_title(summary)
+  local sql = summary and (summary.statement or summary.sql)
+  if sql and vim.trim(sql) ~= '' then
+    local first = vim.trim(vim.split(sql, '\n', { plain = true })[1] or '') --[[@as string]]
+    first = first:gsub('%s+', ' ')
+    return utils.truncate(first, 32, '…')
+  end
+  return 'Result'
+end
+
+local function find_tab(key)
+  for _, tab in ipairs(tabs) do
+    if tab.key == key then
+      return tab
+    end
+  end
+end
+
+local function find_tab_by_call(id)
+  if not id then
+    return nil
+  end
+  for _, tab in ipairs(tabs) do
+    if tab.call and tab.call.call_id == id then
+      return tab
+    end
+  end
+end
+
+---@return sqmeow.ResultTab
+local function tab_for(summary, opts)
+  opts = opts or {}
+  local key = opts.key or (summary and summary.tab_key)
+  local title = opts.title or (summary and summary.tab_title)
+  local id = summary and summary.call_id
+  local found
+  if key then
+    found = find_tab(key)
+  end
+  if not found and id then
+    found = find_tab_by_call(id)
+  end
+  if not found then
+    if key then
+      -- Adopt an empty scratch tab for the first keyed result.
+      for _, tab in ipairs(tabs) do
+        if not tab.key and not tab.call then
+          found = tab
+          found.key = key
+          break
+        end
+      end
+      if not found then
+        found = new_tab()
+        found.key = key
+        found.title = title or default_title(summary)
+      end
+    else
+      found = ensure_tab()
+    end
+  end
+  if title and title ~= '' then
+    found.title = title
+  elseif not found.title or found.title == '' then
+    found.title = default_title(summary)
+  end
+  return found
+end
+
+--- Save the active tab's window view before showing another one.
+local function save_view(tab)
+  if
+    tab
+    and win
+    and vim.api.nvim_win_is_valid(win)
+    and vim.api.nvim_win_get_buf(win) == tab.buf
+  then
+    tab.view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+  end
+end
+
+local function activate_tab(tab)
+  if not tab then
+    return
+  end
+  if current ~= tab then
+    require('sqmeow.ui.filter').close()
+    save_view(current)
+    close_sticky()
+    current = tab
+    require('sqmeow.core.state').call = tab.call
+  end
+  if win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) ~= tab.buf then
+    require('sqmeow.ui.layout').set_buffer(win, tab.buf)
+  end
+  if M.update_winbar then
+    M.update_winbar(tab.call)
+  end
+end
 
 --- Close the sticky header window and keep the shared grid buffer.
-local function close_sticky()
+function close_sticky()
   if sticky_win and vim.api.nvim_win_is_valid(sticky_win) then
     pcall(vim.api.nvim_win_close, sticky_win, true)
   end
@@ -54,10 +264,19 @@ local function close_sticky()
 end
 
 --- Open the header float over `grid`, or nil when Neovim refuses to place it.
----@param grid integer
----@param width integer
----@return integer|nil
-local function open_sticky(grid, width)
+---@return integer row
+---@return integer height
+local function sticky_geometry()
+  local height = current and current.info_line and 2 or 1
+  -- `row = 0` starts just below the winbar.
+  return 0, height
+end
+
+local function open_sticky(grid, width, row, height)
+  local handle = current and current.buf
+  if not handle then
+    return nil
+  end
   local before = {}
   for _, id in ipairs(vim.api.nvim_list_wins()) do
     before[id] = true
@@ -66,13 +285,13 @@ local function open_sticky(grid, width)
   -- Set options below instead of using 'minimal', which can validate an inherited winbar
   -- before we clear it on Neovim 0.10.
   local ok, id = pcall(vim.api.nvim_win_call, grid, function()
-    return vim.api.nvim_open_win(buf, false, {
+    return vim.api.nvim_open_win(handle, false, {
       relative = 'win',
       win = grid,
-      row = 0,
+      row = row,
       col = 0,
       width = width,
-      height = 1,
+      height = height,
       focusable = false,
       -- Override 'winborder' so the header looks like part of the grid.
       border = 'none',
@@ -89,13 +308,13 @@ local function open_sticky(grid, width)
     if not before[created] and vim.api.nvim_win_is_valid(created) then
       local cfg = vim.api.nvim_win_get_config(created)
       if
-        vim.api.nvim_win_get_buf(created) == buf
+        vim.api.nvim_win_get_buf(created) == handle
         and cfg.relative == 'win'
         and cfg.win == grid
-        and cfg.row == 0
+        and cfg.row == row
         and cfg.col == 0
         and cfg.width == width
-        and cfg.height == 1
+        and cfg.height == height
         and cfg.zindex == 45
         and cfg.focusable == false
       then
@@ -109,14 +328,14 @@ end
 --- Update or create the sticky header float once the column-name row scrolls out of view.
 --- The separator line does not take part in that decision and does not occupy the float: it just
 --- scrolls away like any other row.
-local function update_sticky()
+function update_sticky()
   local config = require('sqmeow.config').get()
   if not (config.ui and config.ui.result and config.ui.result.sticky_header) then
     close_sticky()
     return
   end
 
-  if not (has_grid and win and utils.shows(win, buf)) then
+  if not (current and current.has_grid and win and utils.shows(win, current.buf)) then
     close_sticky()
     return
   end
@@ -125,20 +344,20 @@ local function update_sticky()
     return vim.fn.line('w0')
   end)
 
-  -- Pin exactly the column-name row (buffer line 1). While it is still on screen it is ordinary
-  -- content; as soon as it scrolls away the float takes its place.
+  -- Pin the info and header rows once scrolled away.
   if w0 <= 1 then
     close_sticky()
     return
   end
 
   local win_w = vim.api.nvim_win_get_width(win)
+  local row, height = sticky_geometry()
   local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
   -- The header shares the grid buffer and highlights. Match the number, sign,
   -- and fold columns so the header stays aligned with the data.
 
   if not sticky_win or not vim.api.nvim_win_is_valid(sticky_win) then
-    local id = open_sticky(win, win_w)
+    local id = open_sticky(win, win_w, row, height)
     if not id then
       return
     end
@@ -158,10 +377,10 @@ local function update_sticky()
     vim.api.nvim_win_set_config(sticky_win, {
       relative = 'win',
       win = win,
-      row = 0,
+      row = row,
       col = 0,
       width = win_w,
-      height = 1,
+      height = height,
     })
   end
 
@@ -183,7 +402,7 @@ local function update_sticky()
     -- A closed fold over the header would hide it and shift topline off the first rows.
     wo.foldenable = false
 
-    -- Always show the column-name row, scrolled horizontally like the grid it covers.
+    -- Keep info and header rows visible, following horizontal scroll.
     pcall(vim.api.nvim_win_set_cursor, sticky_win, { 1, 0 })
     vim.api.nvim_win_call(sticky_win, function()
       vim.fn.winrestview({ topline = 1, leftcol = view.leftcol, skipcol = 0 })
@@ -226,11 +445,23 @@ end
 
 --- Forget everything kept by call id, for an engine that numbers its calls from one again.
 function M.forget()
-  specs, drawn, carried, pending, resume = {}, nil, nil, nil, nil
+  specs, carried, pending, resume = {}, nil, nil, nil
   pending_views = {}
   view_summaries = {}
-  has_grid = false
+  resuming_views = {}
   close_sticky()
+  clear_hover()
+  for _, tab in ipairs(tabs) do
+    if tab.buf and vim.api.nvim_buf_is_valid(tab.buf) then
+      pcall(vim.api.nvim_buf_delete, tab.buf, { force = true })
+    end
+  end
+  tabs, current = {}, nil
+  pcall(require('sqmeow.ui.edit').forget)
+  if win and vim.api.nvim_win_is_valid(win) then
+    local tab = ensure_tab()
+    pcall(vim.api.nvim_win_set_buf, win, tab.buf)
+  end
 end
 
 --- Round a duration for display, keeping it short without lying about the magnitude.
@@ -251,7 +482,8 @@ function M.pages(summary)
   local rows = summary and (summary.view_rows or summary.rows) or 0
   local size = page_size()
   local pages = math.max(math.ceil(rows / size), 1)
-  return math.min(math.floor(page.offset / size) + 1, pages), pages
+  local offset = current and current.page.offset or 0
+  return math.min(math.floor(offset / size) + 1, pages), pages
 end
 
 --- Describe a result for the winbar.
@@ -350,10 +582,10 @@ function M.describe(summary, highlight)
     end
   end
 
-  local changes = require('sqmeow.ui.edit').count()
+  local changes = require('sqmeow.ui.edit').count(summary.call_id)
   if summary.call_id and require('sqmeow.ui.edit').applying() == summary.call_id then
     table.insert(parts, 'applying…')
-  elseif changes > 0 and summary.call_id == drawn then
+  elseif changes > 0 then
     local text = ('%d change%s'):format(changes, changes == 1 and '' or 's')
     local review = require('sqmeow.keymap').lhs('result', 'review')
     if review then
@@ -362,9 +594,9 @@ function M.describe(summary, highlight)
     table.insert(parts, highlight and ('%%#SqmeowWinbarChanges#%s%%*'):format(text) or text)
   end
 
-  local current, total = M.pages(summary)
+  local page_current, total = M.pages(summary)
   if total > 1 then
-    table.insert(parts, ('page %d/%d'):format(current, total))
+    table.insert(parts, ('page %d/%d'):format(page_current, total))
   end
   if summary.elapsed_ms then
     local elapsed = M.format_duration(summary.elapsed_ms)
@@ -383,47 +615,132 @@ function M.describe(summary, highlight)
   return table.concat(parts, '  ')
 end
 
---- The buffer the grid is drawn into.
+--- The buffer the active tab's grid is drawn into.
 ---@return integer
 function M.buffer()
-  if buf and utils.buf_valid(buf) then
-    return buf
+  return ensure_tab().buf
+end
+
+--- The key and title of the active result tab, when it has one.
+---@return { key: string|nil, title: string|nil }|nil
+function M.current_tab()
+  if not current then
+    return nil
   end
-  buf = require('sqmeow.ui.buffer').scratch('sqmeow://result', 'sqmeow-result')
-  require('sqmeow.keymap').apply('result', buf, M.actions)
+  return { key = current.key, title = current.title }
+end
 
-  local group = vim.api.nvim_create_augroup('sqmeow_result_' .. buf, { clear = true })
-  vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI', 'BufEnter' }, {
-    group = group,
-    buffer = buf,
-    callback = function()
-      M.update_winbar(require('sqmeow.core.state').call)
+local function focus_tab_object(tab)
+  if not tab then
+    return false
+  end
+  M.open()
+  if current ~= tab then
+    activate_tab(tab)
+    if tab.needs_render and tab.call then
+      tab.needs_render = nil
+      M.render(tab.call)
+    elseif
+      tab.call
+      and tab.call.state == 'done'
+      and tab.call.columns
+      and #tab.call.columns > 0
+      and tab.loaded ~= tab.call.call_id
+    then
+      M.render(tab.call)
+    else
+      if tab.view and win and vim.api.nvim_win_is_valid(win) then
+        pcall(vim.api.nvim_win_call, win, function()
+          vim.fn.winrestview(tab.view)
+        end)
+      end
+      M.update_winbar(tab.call)
       update_sticky()
-    end,
-  })
-  vim.api.nvim_create_autocmd({ 'WinScrolled', 'VimResized' }, {
-    group = group,
-    callback = function()
-      if win and utils.shows(win, buf) then
-        update_sticky()
-      end
-    end,
-  })
-  vim.api.nvim_create_autocmd('WinClosed', {
-    group = group,
-    callback = function(args)
-      if win and (tonumber(args.match) == win or args.match == tostring(win)) then
-        close_sticky()
-      end
-    end,
-  })
-  vim.api.nvim_create_autocmd({ 'BufHidden', 'BufDelete', 'BufUnload' }, {
-    group = group,
-    buffer = buf,
-    callback = close_sticky,
-  })
+    end
+  end
+  if win and vim.api.nvim_win_is_valid(win) then
+    vim.api.nvim_set_current_win(win)
+  end
+  return true
+end
 
-  return buf
+--- Focus an open result tab by key, opening the result window.
+---@param key string
+---@return boolean focused
+function M.focus_tab(key)
+  return focus_tab_object(find_tab(key))
+end
+
+--- The call summary held by the tab for `call_id`, if any.
+---@param call_id integer|nil
+---@return sqmeow.CallSummary|nil
+function M.summary_for(call_id)
+  local tab = find_tab_by_call(call_id)
+  return tab and tab.call
+end
+
+--- Focus the tab holding `call_id`, if one exists.
+---@param call_id integer
+---@return boolean focused
+function M.focus_tab_by_call(call_id)
+  return focus_tab_object(find_tab_by_call(call_id))
+end
+
+--- The call id held by the tab with `key`, if any.
+---@param key string
+---@return integer|nil
+function M.call_id_for_key(key)
+  local tab = find_tab(key)
+  return tab and tab.call and tab.call.call_id or nil
+end
+
+--- The id of the tab holding `call_id`, if any.
+---@param call_id integer
+---@return integer|nil
+function M.call_id_for_call(call_id)
+  local tab = find_tab_by_call(call_id)
+  return tab and tab.call and tab.call.call_id or nil
+end
+
+--- Update a call that belongs to a background tab without stealing focus.
+---@param summary sqmeow.CallSummary
+function M.update_call(summary)
+  local tab = find_tab_by_call(summary.call_id)
+  if not tab then
+    return
+  end
+  tab.call = summary
+  if tab == current then
+    require('sqmeow.core.state').call = summary
+    M.render(summary)
+  else
+    tab.needs_render = true
+  end
+end
+
+--- Move to the next or previous result tab.
+---@param step integer
+function M.switch_tab(step)
+  if #tabs < 2 then
+    return
+  end
+  local at = 1
+  for index, tab in ipairs(tabs) do
+    if tab == current then
+      at = index
+      break
+    end
+  end
+  local target = tabs[(at - 1 + step) % #tabs + 1]
+  if target and target ~= current then
+    focus_tab_object(target)
+  end
+end
+
+--- Focus a tab from a click on the winbar tab strip.
+---@param index integer One-based tab number, passed through the winbar's `%N@` minwid.
+function M.click_tab(index)
+  focus_tab_object(tabs[tonumber(index) or 0])
 end
 
 -- -- drawing ---------------------------------------------------------------------------------
@@ -472,10 +789,10 @@ end
 --- What each shown column of a result is drawn as.
 ---@param columns table[] As the engine described them.
 ---@param hidden table<integer, boolean> Zero-based columns left out.
+---@param tab sqmeow.ResultTab
 ---@return table[]
-local function measure(columns, hidden)
+local function measure(columns, hidden, tab)
   local config = require('sqmeow.config').get()
-  local icons = require('sqmeow.core.icons')
 
   local cap = math.max(config.ui.result.max_column_width, 1)
   local null_text = config.ui.result.null_text
@@ -501,14 +818,14 @@ local function measure(columns, hidden)
 
       -- Measure the same text we draw, using Neovim's Unicode width rules.
       -- Keep widths from earlier pages so navigating back never shrinks columns.
-      local content = content_widths[index] or 0
-      for _, row in ipairs(page.rows) do
+      local content = tab.content_widths[index] or 0
+      for _, row in ipairs(tab.page.rows) do
         local text, is_null = cell_text(row[index], null_text)
         if not is_null then
           content = math.max(content, vim.api.nvim_strwidth(text))
         end
       end
-      content_widths[index] = content
+      tab.content_widths[index] = content
       if column.nulls then
         content = math.max(content, vim.api.nvim_strwidth(null_text))
       end
@@ -529,8 +846,9 @@ end
 
 --- How a result that is a query plan reads as lines, or nil for any other result.
 ---@param call table
+---@param tab sqmeow.ResultTab
 ---@return string[]|nil
-local function plan_lines(call)
+local function plan_lines(call, tab)
   if not (call.sql and call.sql:match('^%s*[Ee][Xx][Pp][Ll][Aa][Ii][Nn]%s')) then
     return nil
   end
@@ -544,7 +862,7 @@ local function plan_lines(call)
   local lines = {}
   if names == 'id,parent,notused,detail' then
     local depth = {}
-    for _, row in ipairs(page.rows) do
+    for _, row in ipairs(tab.page.rows) do
       depth[row[1]] = (depth[row[2]] or -1) + 1
       table.insert(lines, ('  '):rep(depth[row[1]]) .. tostring(row[4]))
     end
@@ -568,24 +886,50 @@ local function plan_lines(call)
       return vim.split(row[1].value, '\n', { plain = true })
     end
   end
-  for _, row in ipairs(page.rows) do
+  for _, row in ipairs(tab.page.rows) do
     table.insert(lines, row[1] == vim.NIL and '' or tostring(row[1]))
   end
   return lines
 end
 
+--- Clear table state after non-grid content replaced the buffer.
+local function reset_table_layout(tab, handle)
+  tab.has_grid = false
+  tab.info_line = false
+  if tbl then
+    tbl:set_buffer(handle)
+  end
+end
+
 --- Draw the rows this window is showing, with the changes staged against them.
-local function draw()
-  local call = require('sqmeow.core.state').call
+---@param summary sqmeow.CallSummary|nil
+local function draw(summary)
+  local tab = current or ensure_tab()
+  local call = summary or tab.call or require('sqmeow.core.state').call
+  local page = tab.page
   local edit = require('sqmeow.ui.edit')
-  local handle = M.buffer()
+  local handle = tab.buf
 
   vim.bo[handle].modifiable = true
   vim.api.nvim_buf_clear_namespace(handle, NAMESPACE, 0, -1)
+  vim.api.nvim_buf_clear_namespace(handle, info_ns, 0, -1)
+
+  -- A result the engine evicted is shown as stale until it is rerun or restored.
+  if call and call.stale then
+    reset_table_layout(tab, handle)
+    local line = 'result is no longer held by the engine; rerun the query to refresh'
+    vim.api.nvim_buf_set_lines(handle, 0, -1, false, { line })
+    vim.api.nvim_buf_set_extmark(handle, NAMESPACE, 0, 0, {
+      end_col = #line,
+      hl_group = 'Comment',
+    })
+    vim.bo[handle].modifiable = false
+    return
+  end
 
   -- A failed query's error is shown here, where its rows would have been, and nowhere else.
   if call and call.state == 'error' then
-    has_grid = false
+    reset_table_layout(tab, handle)
     local lines = vim.split(call.error or 'the query failed', '\n')
     vim.api.nvim_buf_set_lines(handle, 0, -1, false, lines)
     for row, text in ipairs(lines) do
@@ -599,7 +943,7 @@ local function draw()
   end
 
   if not (call and call.columns and #call.columns > 0) then
-    has_grid = false
+    reset_table_layout(tab, handle)
     if call and not require('sqmeow.config').winbar('result') then
       local line = M.describe(call, false)
       vim.api.nvim_buf_set_lines(handle, 0, -1, false, { line })
@@ -615,15 +959,15 @@ local function draw()
     return
   end
 
-  local plan = plan_lines(call)
+  local plan = plan_lines(call, tab)
   if plan then
-    has_grid = false
+    reset_table_layout(tab, handle)
     vim.api.nvim_buf_set_lines(handle, 0, -1, false, plan)
     vim.bo[handle].modifiable = false
     return
   end
 
-  local measured = measure(call.columns, M.spec().hidden)
+  local measured = measure(call.columns, M.spec().hidden, tab)
   local null_text = require('sqmeow.config').get().ui.result.null_text
   -- Read-only columns are dimmed only where others can be edited.
   local editable = vim.iter(call.columns):any(function(column)
@@ -750,8 +1094,18 @@ local function draw()
     return data
   end
 
+  local old_info = tab.info_line
+  local want_info = #tabs >= 2
+  local top = want_info and 1 or 0
+  local shown = win and vim.api.nvim_win_is_valid(win) and utils.shows(win, handle)
+  local saved_view, saved_cursor
+  if old_info ~= want_info and shown then
+    saved_view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+    saved_cursor = vim.api.nvim_win_get_cursor(win)
+  end
+
   -- Clear any non-grid content (errors, plans, or winbar-disabled status lines) before rendering the table.
-  if not has_grid then
+  if not tab.has_grid then
     vim.api.nvim_buf_set_lines(handle, 0, -1, false, {})
   end
 
@@ -775,14 +1129,51 @@ local function draw()
     tbl:set_data(build_data())
   end
 
+  -- Reserve the first line for table info with multiple tabs.
+  if want_info and not old_info then
+    if vim.api.nvim_buf_line_count(handle) == 0 then
+      vim.api.nvim_buf_set_lines(handle, 0, -1, false, { '' })
+    else
+      vim.api.nvim_buf_set_lines(handle, 0, 1, false, { '' })
+    end
+  end
+
+  tbl:set_top(top)
   tbl:render()
-  has_grid = true
+  tab.has_grid = true
+  tab.info_line = want_info
   vim.bo[handle].modifiable = false
+
+  if saved_view then
+    local delta = top - (old_info and 1 or 0)
+    saved_view.topline = math.max((saved_view.topline or 1) + delta, 1)
+    if saved_view.lnum then
+      saved_view.lnum = math.max(saved_view.lnum + delta, 1)
+    end
+    local view = tab.view
+    if view then
+      local topline = math.max((view.topline or 1) + delta, 1)
+      local lnum = view.lnum
+      if lnum then
+        lnum = math.max(lnum + delta, 1)
+      end
+      view.topline = topline
+      view.lnum = lnum
+    end
+    if win and vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_win_call(win, function()
+        vim.fn.winrestview(saved_view)
+        local count = vim.api.nvim_buf_line_count(handle)
+        local line = math.min(math.max((saved_cursor[1] or 1) + delta, 1), count)
+        vim.api.nvim_win_set_cursor(win, { line, saved_cursor[2] or 0 })
+      end)
+    end
+  end
 end
 
 --- Draw the page on screen again, after something about how it is shown changed.
 function M.redraw()
-  draw()
+  draw(require('sqmeow.core.state').call)
   M.update_winbar(require('sqmeow.core.state').call)
   update_sticky()
 end
@@ -823,16 +1214,23 @@ function M.show_page(offset)
         connection = connection and connection.name or call.connection,
         dialect = connection and connection.dialect or call.dialect,
         at = call.ran_at,
-      })
+      }, { reuse_tab = true })
       return false
+    end
+    if err and err:find('no longer held', 1, true) then
+      call.stale = true
+      M.redraw()
     end
     utils.notify(err or 'the engine sent no rows', vim.log.levels.WARN)
     return false
   end
 
   -- Show the engine's view count only when it differs from the retained row count.
+  call.stale = nil
   call.view_rows = reply.total ~= call.rows and reply.total or nil
-  page = { offset = offset, rows = reply.rows or {}, indices = reply.indices or {} }
+  local tab = current or ensure_tab()
+  tab.page = { offset = offset, rows = reply.rows or {}, indices = reply.indices or {} }
+  tab.loaded = call.call_id
   M.redraw()
   return true
 end
@@ -899,8 +1297,12 @@ function M.send_view(opts)
   if reply.route == 'query' then
     spec.base = base
     carried = vim.deepcopy(spec)
+    local tab = current
     resume = opts.keep
-        and { offset = page.offset, cursor = M.window() and vim.api.nvim_win_get_cursor(win) }
+        and {
+          offset = tab and tab.page.offset or 0,
+          cursor = M.window() and vim.api.nvim_win_get_cursor(win),
+        }
       or nil
     local state = require('sqmeow.core.state')
     state.call = {
@@ -909,8 +1311,10 @@ function M.send_view(opts)
       state = 'executing',
       statement = base,
       history = false,
+      tab_key = tab and tab.key or nil,
+      tab_title = tab and tab.title or nil,
     }
-    M.update_winbar(state.call)
+    M.render(state.call)
   else
     M.update_winbar(call)
   end
@@ -929,7 +1333,7 @@ end
 --- Apply the displayed schema without changing the original snapshot.
 ---@param call sqmeow.CallSummary
 ---@param payload sqmeow.ViewReply
-local function apply_view_summary(call, payload)
+local function apply_view_summary(call, payload, tab)
   if not payload.summary then
     return
   end
@@ -943,7 +1347,9 @@ local function apply_view_summary(call, payload)
   call.aggregated = payload.aggregated
   call.source_rows = payload.source_rows
   call.view_rows = payload.rows ~= call.rows and payload.rows or nil
-  content_widths = {}
+  if tab then
+    tab.content_widths = {}
+  end
   if schema_changed then
     M.spec().hidden = {}
   end
@@ -952,16 +1358,23 @@ end
 --- The engine finished building a view.
 ---@param payload sqmeow.ViewReply
 function M.on_view(payload)
-  local active = require('sqmeow.core.state').call
-  if active and active.call_id == payload.call_id then
+  local state = require('sqmeow.core.state')
+  local active = state.call
+  local active_match = active and active.call_id == payload.call_id
+  local tab = find_tab_by_call(payload.call_id)
+  if active_match then
     active.aggregate_pending = nil
+  elseif tab and tab.call then
+    tab.call.aggregate_pending = nil
   end
   local at = resuming_views[payload.call_id]
   resuming_views[payload.call_id] = nil
   if payload.error then
     if pending_views[payload.call_id] then
       specs[payload.call_id] = pending_views[payload.call_id]
-      M.update_winbar(require('sqmeow.core.state').call)
+      if active_match then
+        M.update_winbar(active)
+      end
     end
     pending_views[payload.call_id] = nil
     if at then
@@ -969,16 +1382,16 @@ function M.on_view(payload)
       local spec = specs[payload.call_id]
       spec.where, spec.order_by, spec.filters, spec.sort = '', '', {}, {}
       spec.group_by, spec.aggregates, spec.having = '', '', ''
-      local call = require('sqmeow.core.state').call
-      if call and call.call_id == payload.call_id then
+      if active_match then
         M.show_page(at.offset)
+      elseif tab and tab.call then
+        tab.needs_render = true
       end
     end
     return utils.notify(payload.error, vim.log.levels.WARN)
   end
   pending_views[payload.call_id] = nil
-  local state = require('sqmeow.core.state')
-  local call = state.call
+  local call = active_match and active or (tab and tab.call) or state.call
   if payload.summary then
     local source = call and call.call_id == payload.call_id and call or nil
     if not source then
@@ -995,11 +1408,19 @@ function M.on_view(payload)
     view_summaries[payload.call_id] = payload
   end
   if call and call.call_id == payload.call_id then
-    apply_view_summary(call, payload)
+    local owner = find_tab_by_call(payload.call_id)
+      or (current and current.call == call and current)
+      or nil
+    apply_view_summary(call, payload, owner)
     call.view_rows = payload.rows ~= call.rows and payload.rows or nil
-    M.show_page(at and at.offset or 0)
-    if at and at.cursor and M.window() then
-      pcall(vim.api.nvim_win_set_cursor, win, at.cursor)
+    if active_match and call == state.call then
+      M.show_page(at and at.offset or 0)
+      if at and at.cursor and M.window() then
+        pcall(vim.api.nvim_win_set_cursor, win, at.cursor)
+      end
+    elseif owner then
+      owner.call = call
+      owner.needs_render = true
     end
   end
 end
@@ -1139,17 +1560,19 @@ end
 --- Draw a result from its beginning.
 ---@param summary sqmeow.CallSummary|nil
 function M.render(summary)
-  page = { offset = 0, rows = {}, indices = {} }
-
+  summary = summary or require('sqmeow.core.state').call
+  local tab = tab_for(summary)
   local id = summary and summary.call_id
-  if summary and id and view_summaries[id] then
-    apply_view_summary(summary, view_summaries[id])
-  end
-  if id ~= drawn then
-    drawn = id
-    content_widths = {}
-    -- Staged changes name rows of the result they were made on, which is no longer on screen.
-    local dropped = require('sqmeow.ui.edit').reset()
+  local old_id = tab.call and tab.call.call_id
+
+  if id and old_id and old_id ~= id then
+    -- Keep the old title, but measure columns anew.
+    tab.content_widths = {}
+    if summary and not summary.tab_title then
+      tab.title = default_title(summary)
+    end
+    -- Staged changes belonged to the replaced result.
+    local dropped = require('sqmeow.ui.edit').reset(old_id)
     if dropped > 0 then
       utils.notify(
         ('%d unapplied change%s dropped: another result replaced the one they were made on'):format(
@@ -1159,16 +1582,32 @@ function M.render(summary)
         vim.log.levels.WARN
       )
     end
-    if carried and id then
-      specs[id], pending = carried, id
-    end
-    carried = nil
   end
+
+  if summary then
+    tab.call = summary
+    if not tab.title or tab.title == '' then
+      tab.title = default_title(summary)
+    end
+    require('sqmeow.core.state').call = summary
+  end
+  activate_tab(tab)
+  tab.page = blank_page()
+  tab.loaded = nil
+  tab.needs_render = nil
+
+  if summary and id and view_summaries[id] then
+    apply_view_summary(summary, view_summaries[id], tab)
+  end
+  if carried and id then
+    specs[id], pending = carried, id
+  end
+  carried = nil
 
   if
     not (summary and id and summary.state == 'done' and summary.columns and #summary.columns > 0)
   then
-    draw()
+    draw(summary)
     M.update_winbar(summary)
     update_sticky()
     return
@@ -1187,8 +1626,9 @@ function M.render(summary)
     then
       resuming_views[id] = at or { offset = 0 }
       if M.send_view() then
-        draw()
-        M.update_winbar(summary)
+        local shown = require('sqmeow.core.state').call
+        draw(shown)
+        M.update_winbar(shown)
         return
       end
       resuming_views[id] = nil
@@ -1203,7 +1643,7 @@ end
 --- The row the page on screen starts at, counted in the view.
 ---@return integer
 function M.offset()
-  return page.offset
+  return current and current.page.offset or 0
 end
 
 --- The columns the grid shows, zero-based and in order, or nil when none is hidden.
@@ -1231,7 +1671,8 @@ end
 ---@return { column: integer, name: string, line: integer }|nil # `column` zero-based.
 local function cursor_column(call)
   call = call or require('sqmeow.core.state').call
-  if not (win and utils.shows(win, buf) and call and call.columns and tbl) then
+  local tab = current
+  if not (win and tab and utils.shows(win, tab.buf) and call and call.columns and tbl) then
     return nil
   end
 
@@ -1280,10 +1721,12 @@ function M.current_cell()
     return nil
   end
 
-  local position = found.line - HEADER_LINES
+  local offset = (current and current.info_line) and 1 or 0
+  local position = found.line - HEADER_LINES - offset
   if position < 1 then
     return nil
   end
+  local page = (current or ensure_tab()).page
   if position <= #page.rows then
     return {
       row = page.indices[position] or (page.offset + position - 1),
@@ -1304,7 +1747,7 @@ end
 ---@param index integer One-based column.
 ---@return boolean moved
 function M.goto_column(index)
-  if not (win and utils.shows(win, buf) and tbl) then
+  if not (win and current and utils.shows(win, current.buf) and tbl) then
     return false
   end
 
@@ -1325,8 +1768,9 @@ local function visual_range()
     first, last = last, first
   end
   vim.cmd.normal({ vim.keycode('<Esc>'), bang = true })
-  -- Buffer lines to rows of this page: the column names and the rule above them are not rows.
-  return math.max(first - HEADER_LINES, 1), last - HEADER_LINES
+  -- Drop the info, header, and rule lines.
+  local offset = (current and current.info_line) and 1 or 0
+  return math.max(first - HEADER_LINES - offset, 1), last - HEADER_LINES - offset
 end
 
 --- The rows a visual selection covers, leaving visual mode.
@@ -1334,6 +1778,7 @@ end
 local function selected()
   local first, last = visual_range()
   local inserts = require('sqmeow.ui.edit').inserts()
+  local page = (current or ensure_tab()).page
   local targets = {}
   for position = first, last do
     if position <= #page.rows then
@@ -1350,7 +1795,7 @@ end
 --- Whether the grid is showing in its float.
 ---@return boolean
 function M.is_float()
-  return popup ~= nil and utils.shows(win, buf)
+  return popup ~= nil and current ~= nil and utils.shows(win, current.buf)
 end
 
 --- Show the grid in a float, moving it out of its split.
@@ -1369,8 +1814,9 @@ function M.open_float()
 
   local layout = require('sqmeow.ui.layout')
   layout.remember()
+  local tab = ensure_tab()
   local cursor
-  if win and utils.shows(win, buf) then
+  if win and utils.shows(win, tab.buf) then
     cursor = vim.api.nvim_win_get_cursor(win)
     layout.close_window(win)
   end
@@ -1385,7 +1831,7 @@ function M.open_float()
     position = '50%',
     size = { width = '90%', height = '80%' },
     zindex = 40,
-    bufnr = M.buffer(),
+    bufnr = tab.buf,
     border = {
       style = require('sqmeow.config').border(),
       -- A title, as every dialog has.
@@ -1517,7 +1963,7 @@ end
 
 for _, name in ipairs({ 'next_column', 'prev_column' }) do
   M.actions[name] = function()
-    if tbl and win and utils.shows(win, buf) then
+    if tbl and win and current and utils.shows(win, current.buf) then
       tbl[name](tbl, win)
     end
   end
@@ -1531,6 +1977,7 @@ end
 --- Write the rows the visual selection covers to a file.
 function M.actions.export_selection()
   local first, last = visual_range()
+  local page = (current or ensure_tab()).page
   last = math.min(last, #page.rows)
   if last < first then
     return
@@ -2022,12 +2469,175 @@ function M.actions.close()
   M.close()
 end
 
+function M.actions.next_tab()
+  M.switch_tab(1)
+end
+
+function M.actions.prev_tab()
+  M.switch_tab(-1)
+end
+
+local function close_tab_now(tab)
+  local origin = vim.api.nvim_get_current_win()
+  local index
+  for i, entry in ipairs(tabs) do
+    if entry == tab then
+      index = i
+      break
+    end
+  end
+  if not index then
+    return
+  end
+  table.remove(tabs, index)
+  hover_close = nil
+  local was_current = current == tab
+  local next_tab
+  if was_current then
+    next_tab = tabs[index] or tabs[index - 1]
+    current = nil
+    if next_tab then
+      require('sqmeow.ui.filter').close()
+      close_sticky()
+      current = next_tab
+      require('sqmeow.core.state').call = next_tab.call
+      if
+        win
+        and vim.api.nvim_win_is_valid(win)
+        and vim.api.nvim_win_get_buf(win) ~= next_tab.buf
+      then
+        require('sqmeow.ui.layout').set_buffer(win, next_tab.buf)
+      end
+    else
+      M.close()
+    end
+  end
+  if tab.buf and vim.api.nvim_buf_is_valid(tab.buf) then
+    pcall(vim.api.nvim_buf_delete, tab.buf, { force = true })
+  end
+  if was_current and current then
+    local t = current
+    if t.needs_render and t.call then
+      t.needs_render = nil
+      M.render(t.call)
+    elseif
+      t.call
+      and t.call.state == 'done'
+      and t.call.columns
+      and #t.call.columns > 0
+      and t.loaded ~= t.call.call_id
+    then
+      M.render(t.call)
+    else
+      if t.view and win and vim.api.nvim_win_is_valid(win) then
+        pcall(vim.api.nvim_win_call, win, function()
+          vim.fn.winrestview(t.view)
+        end)
+      end
+      M.update_winbar(t.call)
+      update_sticky()
+    end
+    if origin == win and win and vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_set_current_win(win)
+    end
+  end
+  if current then
+    M.update_winbar(require('sqmeow.core.state').call)
+  end
+end
+
+local function request_close_tab(tab)
+  if not tab then
+    return
+  end
+  local call_id = tab.call and tab.call.call_id
+  if require('sqmeow.ui.edit').settle(function()
+    close_tab_now(tab)
+  end, call_id) then
+    return
+  end
+  close_tab_now(tab)
+end
+
+function M.actions.close_tab()
+  request_close_tab(current)
+end
+
+--- Close a tab from its winbar close button.
+---@param index integer One-based tab number.
+function M.click_close_tab(index)
+  request_close_tab(tabs[tonumber(index) or 0])
+end
+
+--- Label the visible result tabs and act on the letter the user presses.
+---@param action 'switch'|'close'
+---@return boolean
+local function pick_tab(action)
+  if pick_action then
+    return false
+  end
+  if not (current and utils.shows(win, current.buf)) then
+    require('sqmeow.core.utils').notify(
+      'there is no result window to pick from',
+      vim.log.levels.WARN
+    )
+    return false
+  end
+  pick_action = action
+  pick_targets = {}
+  local ok, char = pcall(function()
+    M.update_winbar(current.call)
+    vim.cmd('redraw')
+    return vim.fn.getcharstr()
+  end)
+  local targets = pick_targets
+  pick_action = nil
+  pick_targets = {}
+  if current and utils.shows(win, current.buf) then
+    M.update_winbar(current.call)
+  end
+  if not ok then
+    local message = tostring(char)
+    if not message:find('Interrupt', 1, true) then
+      require('sqmeow.core.utils').notify(
+        ('tab pick failed: %s'):format(message),
+        vim.log.levels.ERROR
+      )
+    end
+    return false
+  end
+  local target = targets[char]
+  if not target then
+    return false
+  end
+  if action == 'close' then
+    request_close_tab(target)
+  else
+    focus_tab_object(target)
+  end
+  return true
+end
+
+--- Pick a result tab from its winbar letter and show it.
+---@return boolean
+function M.actions.pick_tab()
+  return pick_tab('switch')
+end
+
+--- Pick a result tab from its winbar letter and close it.
+---@return boolean
+function M.actions.pick_close_tab()
+  return pick_tab('close')
+end
+
 -- -- the window -----------------------------------------------------------------------------
 
 --- Show the result window, creating it if needed.
 ---@return integer win
 function M.open()
-  if win and utils.shows(win, buf) then
+  local tab = ensure_tab()
+  if win and utils.shows(win, tab.buf) then
+    M.update_winbar(require('sqmeow.core.state').call)
     return win
   end
   if popup then
@@ -2039,11 +2649,8 @@ function M.open()
   local height = require('sqmeow.config').get().ui.result.height
   local previous = vim.api.nvim_get_current_win()
   -- Other splits must not squash the grid, which would silently hide columns.
-  win = require('sqmeow.ui.layout').split(
-    ('botright %dsplit'):format(height),
-    M.buffer(),
-    'winfixheight'
-  )
+  win =
+    require('sqmeow.ui.layout').split(('botright %dsplit'):format(height), tab.buf, 'winfixheight')
 
   -- Opening a result should not steal the cursor from the query being written.
   if vim.api.nvim_win_is_valid(previous) then
@@ -2057,13 +2664,19 @@ end
 --- The window showing the grid, or nil.
 ---@return integer|nil
 function M.window()
-  return utils.shows(win, buf) and win or nil
+  return current and utils.shows(win, current.buf) and win or nil
 end
 
 --- The sticky header window when pinned, or nil.
 ---@return integer|nil
 function M.sticky_window()
   return (sticky_win and vim.api.nvim_win_is_valid(sticky_win)) and sticky_win or nil
+end
+
+--- Whether the active result has a table-info row.
+---@return boolean
+function M.info_row()
+  return current ~= nil and current.info_line == true
 end
 
 --- Hide the result window, keeping what it holds.
@@ -2074,10 +2687,11 @@ function M.close()
     local closing = popup
     popup = nil
     closing:unmount()
-  elseif win and utils.shows(win, buf) then
+  elseif win and vim.api.nvim_win_is_valid(win) then
     require('sqmeow.ui.layout').close_window(win)
   end
   win = nil
+  clear_hover()
 
   require('sqmeow.ui.detail').close()
   require('sqmeow.ui.layout').restore()
@@ -2086,39 +2700,369 @@ end
 --- Whether the result window is showing, in its split or its float.
 ---@return boolean
 function M.is_open()
-  return utils.shows(win, buf)
+  return current ~= nil and utils.shows(win, current.buf)
 end
 
 local owned_winbar = nil
 local owned_winbar_window = nil
 
---- Update the line above the grid.
----@param summary sqmeow.CallSummary|nil
-function M.update_winbar(summary)
-  local active = summary or require('sqmeow.core.state').call
-  if active and active.state ~= 'error' and not (active.columns and #active.columns > 0) then
-    draw()
+local function tab_icon(tab)
+  local key = tab.key or ''
+  local kind = key:match('^table:') and 'table'
+    or key:match('^query:') and 'query'
+    or key:match('^call:') and 'history'
+  if not kind then
+    return '', 'SqmeowText'
   end
-  if not utils.shows(win, buf) then
+  local glyph, group = icons.get(kind)
+  if glyph == '' or glyph == ' ' then
+    return '', 'SqmeowText'
+  end
+  return glyph, group
+end
+
+local function tab_entries(max_width)
+  local labels = {}
+  local picking = pick_action ~= nil
+  for index, tab in ipairs(tabs) do
+    local title = utils.truncate((tab.title or 'Result'):gsub('[%c]', ' '), 20, '…')
+    local dirty = tab.call and require('sqmeow.ui.edit').count(tab.call.call_id) > 0 and ' ●'
+      or ''
+    local glyph, group = tab_icon(tab)
+    local head = (' %d '):format(index)
+    local tail = ('%s%s '):format(title, dirty)
+    local text = glyph ~= '' and (head .. glyph .. ' ' .. tail) or (head .. tail)
+    labels[#labels + 1] = {
+      text = text,
+      icon = glyph,
+      icon_group = group,
+      icon_at = glyph ~= '' and (#head + 1) or nil,
+      close = picking and '' or '× ',
+      index = index,
+      active = tab == current,
+    }
+  end
+
+  local active_at = 1
+  for index, label in ipairs(labels) do
+    if label.active then
+      active_at = index
+      break
+    end
+  end
+
+  local first, last = 1, #labels
+  local function width_of(left, right)
+    local width = 0
+    if left > 1 then
+      width = width + 1
+    end
+    if right < #labels then
+      width = width + 1
+    end
+    for index = left, right do
+      if index > left then
+        width = width + 1
+      end
+      width = width
+        + vim.api.nvim_strwidth(labels[index].text)
+        + (picking and 1 or 0)
+        + vim.api.nvim_strwidth(labels[index].close)
+    end
+    return width
+  end
+
+  while first <= last and width_of(first, last) > max_width do
+    if last > active_at then
+      last = last - 1
+    elseif first < active_at then
+      first = first + 1
+    else
+      local reserve = (first > 1 and 1 or 0) + (last < #labels and 1 or 0)
+      local close_width = vim.api.nvim_strwidth(labels[active_at].close)
+      labels[active_at].text = utils.truncate(
+        labels[active_at].text,
+        math.max(max_width - reserve - close_width, 1),
+        '…'
+      )
+      break
+    end
+  end
+  if first > last then
+    first, last = active_at, active_at
+  end
+
+  if picking then
+    pick_targets = {}
+    for index = first, last do
+      local position = index - first + 1
+      local letter = PICK_KEYS:sub(position, position)
+      if letter ~= '' then
+        labels[index].pick = letter
+        pick_targets[letter] = tabs[index]
+      end
+    end
+  end
+
+  local entries = {}
+  if first > 1 then
+    entries[#entries + 1] = { text = '…' }
+  end
+  for index = first, last do
+    if index > first then
+      entries[#entries + 1] = { text = '│' }
+    end
+    entries[#entries + 1] = labels[index]
+    if not picking then
+      entries[#entries + 1] = {
+        text = labels[index].close,
+        close_index = index,
+        active = labels[index].active,
+      }
+    end
+  end
+  if last < #labels then
+    entries[#entries + 1] = { text = '…' }
+  end
+  return entries
+end
+
+local close_spans = {}
+
+local function tab_label_markup(entry, group)
+  local function escaped(value)
+    return (value:gsub('%%', '%%%%'))
+  end
+  local icon = entry.icon
+  local at = entry.icon_at
+  if icon and icon ~= '' and at and entry.text:sub(at, at + #icon - 1) == icon then
+    local before = escaped(entry.text:sub(1, at - 1))
+    local after = escaped(entry.text:sub(at + #icon))
+    return ('%%#%s#%s%%#%s#%s%%*%%#%s#%s%%*'):format(
+      group,
+      before,
+      entry.icon_group,
+      escaped(icon),
+      group,
+      after
+    )
+  end
+  return ('%%#%s#%s%%*'):format(group, escaped(entry.text))
+end
+
+local function tab_winbar(width)
+  local parts = {}
+  close_spans = {}
+  local column = 0
+  for _, entry in ipairs(tab_entries(width)) do
+    local entry_width = vim.api.nvim_strwidth(entry.text)
+    if entry.close_index then
+      local text = entry.text:gsub('%%', '%%%%')
+      close_spans[#close_spans + 1] = {
+        index = entry.close_index,
+        start = column,
+        finish = column + entry_width,
+      }
+      local group = entry.close_index == hover_close and 'SqmeowTabCloseHover' or 'SqmeowTabClose'
+      parts[#parts + 1] = ("%%%d@v:lua.require'sqmeow.ui.result'.click_close_tab@%%#%s#%s%%*%%X"):format(
+        entry.close_index,
+        group,
+        text
+      )
+    elseif entry.index then
+      local pick = entry.pick and ('%%#SqmeowTabPick#%s%%*'):format(entry.pick) or ''
+      if entry.active then
+        parts[#parts + 1] = pick .. tab_label_markup(entry, 'SqmeowTabActive')
+      else
+        parts[#parts + 1] = ("%%%d@v:lua.require'sqmeow.ui.result'.click_tab@%s%%X"):format(
+          entry.index,
+          pick .. tab_label_markup(entry, 'SqmeowTab')
+        )
+      end
+    else
+      parts[#parts + 1] = ('%%#SqmeowTab#%s%%*'):format(entry.text:gsub('%%', '%%%%'))
+    end
+    column = column + entry_width
+  end
+  return table.concat(parts)
+end
+
+--- Apply the multi-tab winbar without rebuilding the table-info row.
+local function apply_tab_winbar()
+  if not (win and vim.api.nvim_win_is_valid(win)) then
     return
   end
-  local cfg_mod = require('sqmeow.config')
-  if not cfg_mod.winbar('result') then
-    if owned_winbar_window == win and vim.wo[win].winbar == owned_winbar then
-      vim.wo[win].winbar = ''
+  local width = math.max(vim.api.nvim_win_get_width(win), 1)
+  local next_winbar = tab_winbar(width)
+  vim.wo[win].winbar = next_winbar
+  owned_winbar = next_winbar
+  owned_winbar_window = win
+end
+
+local hover_installed = false
+local hover_owned_option = false
+local hover_prev_map = nil
+
+local function close_at_mouse()
+  if not (win and vim.api.nvim_win_is_valid(win) and current and utils.shows(win, current.buf)) then
+    return nil
+  end
+  local mouse = vim.fn.getmousepos()
+  if mouse.winid ~= win or mouse.line ~= 0 then
+    return nil
+  end
+  local pos = vim.api.nvim_win_get_position(win)
+  if mouse.screenrow ~= pos[1] + 1 then
+    return nil
+  end
+  local column = mouse.screencol - pos[2] - 1
+  for _, span in ipairs(close_spans) do
+    if column >= span.start and column < span.finish then
+      return span.index
     end
-    owned_winbar = nil
-    owned_winbar_window = nil
+  end
+  return nil
+end
+
+local function on_mouse_move()
+  local index = close_at_mouse()
+  if index == hover_close then
+    return
+  end
+  hover_close = index
+  if #tabs >= 2 then
+    apply_tab_winbar()
+  end
+end
+
+local function ensure_hover()
+  if hover_installed then
+    return
+  end
+  hover_installed = true
+  if not vim.o.mousemoveevent then
+    hover_owned_option = true
+    vim.o.mousemoveevent = true
+  end
+  local previous = vim.fn.maparg('<MouseMove>', 'n', false, true)
+  if type(previous) == 'table' and previous.lhs and previous.lhs ~= '' then
+    hover_prev_map = previous
+  end
+  vim.keymap.set('n', '<MouseMove>', on_mouse_move, {
+    desc = 'sqmeow result tab hover',
+    silent = true,
+  })
+end
+
+function clear_hover()
+  hover_close = nil
+  close_spans = {}
+  if not hover_installed then
+    return
+  end
+  hover_installed = false
+  local current_map = vim.fn.maparg('<MouseMove>', 'n', false, true)
+  if type(current_map) == 'table' and current_map.desc == 'sqmeow result tab hover' then
+    if hover_prev_map then
+      pcall(vim.fn.mapset, hover_prev_map)
+    else
+      pcall(vim.keymap.del, 'n', '<MouseMove>')
+    end
+  end
+  hover_prev_map = nil
+  if hover_owned_option and vim.o.mousemoveevent then
+    vim.o.mousemoveevent = false
+  end
+  hover_owned_option = false
+end
+
+--- Turn winbar markup into a plain line and highlight spans.
+local function parse_markup(markup)
+  local chars, highlights = {}, {}
+  local group, start = nil, 0
+  local function set_group(next_group)
+    if group and #chars > start then
+      highlights[#highlights + 1] = {
+        start = start,
+        finish = #chars,
+        group = group,
+      }
+    end
+    group = next_group
+    start = #chars
+  end
+  local i = 1
+  while i <= #markup do
+    local c = markup:sub(i, i)
+    if c == '%' then
+      local next_char = markup:sub(i + 1, i + 1)
+      if next_char == '#' then
+        local close = markup:find('#', i + 2, true)
+        if close then
+          set_group(markup:sub(i + 2, close - 1))
+          i = close + 1
+        else
+          i = i + 1
+        end
+      elseif next_char == '*' then
+        set_group(nil)
+        i = i + 2
+      elseif next_char == '%' then
+        chars[#chars + 1] = '%'
+        i = i + 2
+      else
+        i = i + 1
+      end
+    else
+      chars[#chars + 1] = c
+      i = i + 1
+    end
+  end
+  set_group(nil)
+  return table.concat(chars), highlights
+end
+
+--- Update the table-info line at the top of the result buffer.
+local function update_info(markup)
+  local tab = current
+  if
+    #tabs < 2
+    or not (tab and tab.info_line)
+    or not (win and vim.api.nvim_win_is_valid(win) and utils.shows(win, tab.buf))
+  then
     return
   end
 
+  local handle = tab.buf
+  if not vim.api.nvim_buf_is_valid(handle) then
+    return
+  end
+  local line, highlights = parse_markup(markup or '')
+  local existing = vim.api.nvim_buf_get_lines(handle, 0, 1, false)[1]
+  if existing ~= line then
+    local modifiable = vim.bo[handle].modifiable
+    vim.bo[handle].modifiable = true
+    vim.api.nvim_buf_set_lines(handle, 0, 1, false, { line })
+    vim.bo[handle].modifiable = modifiable
+  end
+  vim.api.nvim_buf_clear_namespace(handle, info_ns, 0, 1)
+  for _, highlight in ipairs(highlights) do
+    vim.api.nvim_buf_set_extmark(handle, info_ns, 0, highlight.start, {
+      end_col = highlight.finish,
+      hl_group = highlight.group,
+    })
+  end
+end
+
+local function status_markup(active)
+  local cfg_mod = require('sqmeow.config')
   -- The connection the result came from, not the active one.
   local state = require('sqmeow.core.state')
   ---@type { name: string, dialect: string|nil }|nil
-  local connection = summary and summary.conn_id and state.connections[summary.conn_id]
-  if not connection and summary and summary.connection then
+  local connection = active and active.conn_id and state.connections[active.conn_id]
+  if not connection and active and active.connection then
     -- A result shown from the log names the database it came from, whether or not that is open.
-    connection = { name = summary.connection, dialect = summary.dialect }
+    connection = { name = active.connection, dialect = active.dialect }
   end
   connection = connection or state.current_connection()
   local label = connection and state.label(connection) or 'not connected'
@@ -2127,9 +3071,9 @@ function M.update_winbar(summary)
   local col_info = ''
   local config = cfg_mod.get()
   if config.ui.result.winbar_column_info then
-    local cell = cursor_column(summary)
+    local cell = cursor_column(active)
     if cell and cell.name and cell.name ~= '' then
-      local call = summary or state.call
+      local call = active or state.call
       local total = call and call.columns and #call.columns or 0
       local col_type = call
           and call.columns
@@ -2150,16 +3094,47 @@ function M.update_winbar(summary)
     end
   end
 
-  local next_winbar
   if cfg_mod.winbar('show_connection') then
-    next_winbar = ('%%#SqmeowWinbar# %s  %%*%s%s'):format(
-      label,
-      M.describe(summary, true),
-      col_info
-    )
-  else
-    next_winbar = (' %s%s'):format(M.describe(summary, true), col_info)
+    return ('%%#SqmeowWinbar# %s  %%*%s%s'):format(label, M.describe(active, true), col_info)
   end
+  return (' %s%s'):format(M.describe(active, true), col_info)
+end
+
+--- Update the line above the grid.
+---@param summary sqmeow.CallSummary|nil
+function M.update_winbar(summary)
+  local active = summary or (current and current.call) or require('sqmeow.core.state').call
+  if active and active.state ~= 'error' and not (active.columns and #active.columns > 0) then
+    draw(active)
+  end
+  if not (current and utils.shows(win, current.buf)) then
+    clear_hover()
+    return
+  end
+
+  local cfg_mod = require('sqmeow.config')
+  local multi = #tabs >= 2 or pick_action ~= nil
+  if current.has_grid and current.info_line ~= multi then
+    draw(active)
+  end
+  if multi then
+    ensure_hover()
+    apply_tab_winbar()
+    update_info(status_markup(active))
+    return
+  end
+
+  clear_hover()
+  if not cfg_mod.winbar('result') then
+    if owned_winbar_window == win and vim.wo[win].winbar == owned_winbar then
+      vim.wo[win].winbar = ''
+    end
+    owned_winbar = nil
+    owned_winbar_window = nil
+    return
+  end
+
+  local next_winbar = status_markup(active)
   vim.wo[win].winbar = next_winbar
   owned_winbar = next_winbar
   owned_winbar_window = win

@@ -438,21 +438,32 @@ function M.close()
   require('sqmeow.ui.result').close()
 end
 
+--- Close the current temporary editor, returning to the buffer it replaced.
+---@return boolean closed
+function M.close_editor()
+  return require('sqmeow.ui.editor').close()
+end
+
 --- Reopen a result from query history.
 ---@param call_id integer From the query log.
 function M.reopen(call_id)
-  if require('sqmeow.ui.edit').settle(function()
-    M.reopen(call_id)
-  end) then
+  local result = require('sqmeow.ui.result')
+  if
+    require('sqmeow.ui.edit').settle(function()
+      M.reopen(call_id)
+    end, result.call_id_for_call(call_id))
+  then
     return
   end
   local state = require('sqmeow.core.state')
-  local result = require('sqmeow.ui.result')
   result.open()
+  result.focus_tab_by_call(call_id)
 
   for _, summary in ipairs(state.calls) do
     if summary.call_id == call_id then
-      state.call = vim.deepcopy(summary)
+      summary = vim.deepcopy(summary)
+      summary.tab_key = 'call:' .. call_id
+      state.call = summary
       break
     end
   end
@@ -463,13 +474,16 @@ end
 
 --- Show an archived result the engine dropped, from the copy next to the log.
 ---@param entry table From the query log, with a saved result.
+---@param opts { reuse_tab?: boolean }|nil Reuse the current tab when replacing its result.
 ---@return integer|nil call_id
 ---@return string|nil error
-function M.restore(entry)
+function M.restore(entry, opts)
+  opts = opts or {}
   local state = require('sqmeow.core.state')
   local result = require('sqmeow.ui.result')
   local connection = entry.connection and state.connection_by_name(entry.connection)
   local conn_id = connection and connection.id or 0
+  local reuse = opts.reuse_tab and result.current_tab() or nil
 
   result.open()
   local call_id, err = engine().request('restore', {
@@ -483,6 +497,7 @@ function M.restore(entry)
     return nil, err
   end
 
+  local key = reuse and reuse.key or ('call:' .. tostring(entry.call_id or entry.result))
   state.call = {
     call_id = call_id,
     conn_id = conn_id,
@@ -493,8 +508,10 @@ function M.restore(entry)
     connection = entry.connection,
     dialect = entry.dialect,
     ran_at = entry.at,
+    tab_key = key,
+    tab_title = reuse and reuse.title or nil,
   }
-  result.update_winbar(state.call)
+  result.render(state.call)
   return call_id
 end
 

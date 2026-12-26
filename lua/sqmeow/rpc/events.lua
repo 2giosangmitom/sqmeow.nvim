@@ -95,19 +95,28 @@ function M.on_call(payload)
   local state = require('sqmeow.core.state')
   local result = require('sqmeow.ui.result')
 
-  -- Preserve the locally recorded SQL when merging updates for the same call.
-  local previous = state.call or {}
+  -- Keep local SQL and tab identity when merging updates for the same call.
+  local owner = result.summary_for(payload.call_id)
+  local active = state.call
+  local matches_active = active ~= nil and active.call_id == payload.call_id
+  local previous = owner or (matches_active and active) or {}
+  local merged
   if previous.call_id == payload.call_id then
-    local merged = vim.tbl_extend('force', previous, payload)
+    merged = vim.tbl_extend('force', previous, payload)
     if previous.statement ~= nil then
       merged.statement = previous.statement
     end
     if previous.sql ~= nil then
       merged.sql = previous.sql
     end
-    state.call = merged
+    if previous.tab_key ~= nil then
+      merged.tab_key = previous.tab_key
+    end
+    if previous.tab_title ~= nil then
+      merged.tab_title = previous.tab_title
+    end
   else
-    state.call = payload
+    merged = payload
   end
 
   -- The result buffer displays query errors; notify only for cancellation.
@@ -130,11 +139,16 @@ function M.on_call(payload)
     require('sqmeow.ui.editor').update_winbar()
   end
 
-  result.render(state.call)
+  if owner and not matches_active then
+    result.update_call(merged)
+  else
+    state.call = merged
+    result.render(merged)
+  end
 
   if payload.state ~= 'executing' then
-    state.record_call(state.call)
-    require('sqmeow.server.history').append(state.call)
+    state.record_call(merged)
+    require('sqmeow.server.history').append(merged)
     -- Refresh the drawer's query log after recording the result.
     require('sqmeow.ui.drawer').render()
   end

@@ -6,6 +6,11 @@ local M = {}
 M.links = {
   SqmeowWinbar = 'Title',
   SqmeowHeader = 'Title',
+  SqmeowTab = 'Comment',
+  SqmeowTabActive = 'Title',
+  SqmeowTabClose = 'Comment',
+  SqmeowTabCloseHover = 'DiagnosticError',
+  SqmeowTabPick = 'Special',
   -- Every line the grid draws itself.
   SqmeowRule = 'WinSeparator',
   SqmeowNull = 'Comment',

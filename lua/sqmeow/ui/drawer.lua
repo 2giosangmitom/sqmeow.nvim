@@ -874,6 +874,7 @@ local function show_editor(target, node, text, dialect, connection_name)
   vim.bo[target].modified = false
 
   local editor = require('sqmeow.ui.editor')
+  vim.b[target].sqmeow_temp_editor = true
   editor.attach(target, connection_name or (connection and connection.name))
   local editing_win
   for _, candidate in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
@@ -883,8 +884,10 @@ local function show_editor(target, node, text, dialect, connection_name)
     end
   end
   if not editing_win then
-    editing_win = require('sqmeow.ui.layout').editing_window()
-    vim.api.nvim_win_set_buf(editing_win, target)
+    local layout = require('sqmeow.ui.layout')
+    editing_win = layout.editing_window()
+    editor.remember_return(editing_win, target)
+    layout.set_buffer(editing_win, target)
   end
   vim.api.nvim_set_current_win(editing_win)
   editor.update_winbar()
@@ -1007,11 +1010,29 @@ local function preview(in_editor)
     source_buf = target_buf
   end
 
+  local parts = (node.path and #node.path > 0) and node.path or { node.name or 'table' }
+  local label = table.concat(parts, '.')
+  local name = node.name or parts[#parts] or 'table'
+  local tab_key = ('table:%d:%s'):format(node.conn_id, label)
+  if source_buf and vim.api.nvim_buf_is_valid(source_buf) then
+    vim.b[source_buf].sqmeow_result_tab_key = tab_key
+    vim.b[source_buf].sqmeow_result_tab_title = name
+  end
+  if not in_editor and require('sqmeow.ui.result').focus_tab(tab_key) then
+    return
+  end
+
   require('sqmeow.api.connection').use(node.conn_id)
   require('sqmeow.api.query').execute(
     statement,
     -- Omit plugin-generated preview queries from history.
-    { conn_id = node.conn_id, history = false, source_buf = source_buf }
+    {
+      conn_id = node.conn_id,
+      history = false,
+      source_buf = source_buf,
+      tab_key = tab_key,
+      tab_title = name,
+    }
   )
 end
 

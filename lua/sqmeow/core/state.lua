@@ -65,6 +65,9 @@ local M = {}
 ---@field ran_at integer|nil For a result shown from the log, when it ran, in seconds since the epoch.
 ---@field results table[]|nil Each statement's result, when several statements returned rows.
 ---@field appended integer|nil How many rows applied inserts returned that the query left out.
+---@field tab_key string|nil The result tab this call belongs to, when it is open.
+---@field tab_title string|nil The result tab title this call belongs to, when it is open.
+---@field stale boolean|nil True when the engine no longer holds the rows.
 
 --- One column of a result, as the engine describes it.
 ---@class sqmeow.ResultSource Where a result's rows are stored.

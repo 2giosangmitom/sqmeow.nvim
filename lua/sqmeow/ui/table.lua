@@ -150,7 +150,7 @@ function M.new(options)
     trim = options.trim or false,
     --- A one-column marker before a data row, and a highlight for its line.
     row_mark = options.row_mark,
-    _ = { data = options.data or {}, linenr = {}, line_cells = {}, nav_linenrs = {} },
+    _ = { data = options.data or {}, linenr = {}, line_cells = {}, nav_linenrs = {}, top = 0 },
   }, M)
   prepare_columns(self._, options.columns or {})
   return self
@@ -165,6 +165,15 @@ function M:set_buffer(bufnr)
   self._.linenr = {}
   self._.line_cells = {}
   self._.nav_linenrs = {}
+  self._.top = 0
+  return self
+end
+
+--- Draw the table starting after `top` untouched buffer lines (1-based offset).
+---@param top integer
+---@return table self
+function M:set_top(top)
+  self._.top = math.max(top or 0, 0)
   return self
 end
 
@@ -351,7 +360,9 @@ function M:render()
   if not vim.api.nvim_buf_is_valid(self.bufnr) or #self._.columns == 0 then
     return
   end
+  local top = self._.top or 0
   local prev_first, prev_last = self._.linenr[1], self._.linenr[2]
+  local old_top = prev_first and (prev_first - 1) or nil
   local grid, has_header = self:_prepare_grid()
 
   self._.line_cells = {}
@@ -360,7 +371,7 @@ function M:render()
   local built_lines = {}
   for index, cells in ipairs(grid) do
     table.insert(built_lines, self:_build_cells_line(cells))
-    local lnum = #built_lines
+    local lnum = top + #built_lines
     local at = 0
     for _, cell in ipairs(cells) do
       cell.range = { lnum, at, lnum, at + cell.column.width }
@@ -389,17 +400,18 @@ function M:render()
 
   vim.bo[self.bufnr].modifiable = true
   vim.api.nvim_buf_clear_namespace(self.bufnr, self.ns_id, 0, -1)
-  local to = prev_last or 0
-  -- An untouched buffer holds one empty line, which the first render replaces.
-  if not prev_first and vim.api.nvim_buf_line_count(self.bufnr) == 1 then
-    to = vim.api.nvim_buf_get_lines(self.bufnr, 0, 1, false)[1] == '' and 1 or 0
+  if old_top == top and prev_first then
+    -- Replace the old table range so the info row above it survives.
+    vim.api.nvim_buf_set_lines(self.bufnr, prev_first - 1, prev_last or 0, false, texts)
+  else
+    vim.api.nvim_buf_set_lines(self.bufnr, top, -1, false, texts)
   end
-  vim.api.nvim_buf_set_lines(self.bufnr, 0, to, false, texts)
   for index, built in ipairs(built_lines) do
-    self:_mark_line(index, built)
+    self:_mark_line(top + index, built)
   end
   vim.bo[self.bufnr].modifiable = false
-  self._.linenr[1], self._.linenr[2] = 1, #built_lines
+  self._.linenr[1], self._.linenr[2] = top + 1, top + #built_lines
+  self._.top = top
 end
 
 --- Find the cell at display column `display`. A separator selects the cell
