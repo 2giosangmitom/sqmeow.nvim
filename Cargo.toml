@@ -10,6 +10,3 @@ members = ["crates/sqmeow-adapter", "crates/sqmeow-adapter-clickhouse", "crates/
 
 [workspace.dependencies]
 tokio = "1.55.0"
-
-[profile.dev]
-debug = "line-tables-only"
