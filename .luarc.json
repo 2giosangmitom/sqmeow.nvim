@@ -7,7 +7,7 @@
     "enable": true
   },
   "workspace": {
-    "library": ["$VIMRUNTIME", "deps/mini.doc/lua", "deps/luaunit"],
+    "library": ["$VIMRUNTIME", "deps/mini.doc/lua", "deps/mini.test/lua"],
     "checkThirdParty": false,
     "ignoreDir": ["deps"]
   }

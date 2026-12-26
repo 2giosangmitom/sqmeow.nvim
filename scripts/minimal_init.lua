@@ -1,8 +1,17 @@
-local root = vim.fs.root(debug.getinfo(1, "S").source:gsub("^@", ""), "Cargo.toml")
+-- Add current directory and project dependencies to rtp
+local root = vim.uv.cwd()
+local rtp = vim.split(vim.o.rtp, ",")
 
-vim.o.runtimepath = vim.o.runtimepath .. "," .. root .. "," .. root .. "/deps/mini.doc"
-package.path = package.path .. ";" .. root .. "/deps/luaunit/?.lua"
+table.insert(rtp, root)
+table.insert(rtp, vim.fs.joinpath(root, "deps/mini.doc"))
+table.insert(rtp, vim.fs.joinpath(root, "deps/mini.test"))
+
+vim.o.rtp = table.concat(rtp, ",")
 
 if not _G.MiniDoc then
 	require("mini.doc").setup()
+end
+
+if not _G.MiniTest then
+	require("mini.test").setup()
 end

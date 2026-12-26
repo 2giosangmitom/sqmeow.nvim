@@ -6,5 +6,5 @@ else
   rm -rf "deps"
 fi
 
-git clone https://github.com/bluebird75/luaunit.git deps/luaunit
-git clone https://github.com/nvim-mini/mini.doc.git deps/mini.doc
+git clone --depth 1 https://github.com/nvim-mini/mini.test.git deps/mini.test
+git clone --depth 1 https://github.com/nvim-mini/mini.doc.git deps/mini.doc
