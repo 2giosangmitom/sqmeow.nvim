@@ -16,6 +16,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqmeow-adapter-amazon-athena"
+version = "4.0.0"
+
+[[package]]
+name = "sqmeow-adapter-amazon-neptune"
+version = "4.0.0"
+
+[[package]]
+name = "sqmeow-adapter-bigquery"
+version = "4.0.0"
+
+[[package]]
 name = "sqmeow-adapter-clickhouse"
 version = "4.0.0"
 dependencies = [
@@ -28,6 +40,30 @@ version = "4.0.0"
 dependencies = [
  "sqmeow-adapter",
 ]
+
+[[package]]
+name = "sqmeow-adapter-dynamodb"
+version = "4.0.0"
+
+[[package]]
+name = "sqmeow-adapter-google-bigtable"
+version = "4.0.0"
+
+[[package]]
+name = "sqmeow-adapter-google-firestore"
+version = "4.0.0"
+
+[[package]]
+name = "sqmeow-adapter-kafka"
+version = "4.0.0"
+
+[[package]]
+name = "sqmeow-adapter-memgraph"
+version = "4.0.0"
+
+[[package]]
+name = "sqmeow-adapter-milvus"
+version = "4.0.0"
 
 [[package]]
 name = "sqmeow-adapter-mongodb"
@@ -44,11 +80,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqmeow-adapter-neo4j"
+version = "4.0.0"
+
+[[package]]
 name = "sqmeow-adapter-postgres"
 version = "4.0.0"
 dependencies = [
  "sqmeow-adapter",
 ]
+
+[[package]]
+name = "sqmeow-adapter-qdrant"
+version = "4.0.0"
 
 [[package]]
 name = "sqmeow-adapter-redis"

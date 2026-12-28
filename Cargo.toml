@@ -6,7 +6,32 @@ license-file = "LICENSE"
 
 [workspace]
 resolver = "3"
-members = ["crates/sqmeow-adapter", "crates/sqmeow-adapter-clickhouse", "crates/sqmeow-adapter-duckdb", "crates/sqmeow-adapter-mongodb", "crates/sqmeow-adapter-mysql", "crates/sqmeow-adapter-postgres", "crates/sqmeow-adapter-redis", "crates/sqmeow-adapter-scylladb", "crates/sqmeow-adapter-snowflake", "crates/sqmeow-adapter-sqlite", "crates/sqmeow-adapter-sqlserver", "crates/sqmeow-adapter-surrealdb","crates/sqmeow-core"]
+members = [
+  "crates/sqmeow-adapter",
+  "crates/sqmeow-adapter-amazon-athena",
+  "crates/sqmeow-adapter-amazon-neptune",
+  "crates/sqmeow-adapter-amazon-dynamodb",
+  "crates/sqmeow-adapter-google-bigquery",
+  "crates/sqmeow-adapter-clickhouse",
+  "crates/sqmeow-adapter-duckdb",
+  "crates/sqmeow-adapter-kafka",
+  "crates/sqmeow-adapter-mongodb",
+  "crates/sqmeow-adapter-mysql",
+  "crates/sqmeow-adapter-neo4j",
+  "crates/sqmeow-adapter-postgres",
+  "crates/sqmeow-adapter-redis",
+  "crates/sqmeow-adapter-scylladb",
+  "crates/sqmeow-adapter-snowflake",
+  "crates/sqmeow-adapter-sqlite",
+  "crates/sqmeow-adapter-sqlserver",
+  "crates/sqmeow-adapter-surrealdb",
+  "crates/sqmeow-core",
+  "crates/sqmeow-adapter-google-firestore",
+  "crates/sqmeow-adapter-google-bigtable",
+  "crates/sqmeow-adapter-memgraph",
+  "crates/sqmeow-adapter-qdrant",
+  "crates/sqmeow-adapter-milvus",
+]
 
 [workspace.dependencies]
 tokio = "1.55.0"

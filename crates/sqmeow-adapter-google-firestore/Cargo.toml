@@ -1,0 +1,8 @@
+[package]
+name = "sqmeow-adapter-google-firestore"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license-file.workspace = true
+
+[dependencies]
