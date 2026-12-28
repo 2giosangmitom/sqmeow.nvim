@@ -11,11 +11,11 @@ M.subcommands = {
     complete = function(lead)
       return vim.tbl_filter(function(method)
         return method:find(lead, 1, true) == 1
-      end, require('sqmeow.server.install').methods)
+      end, require('sqmeow.install').methods)
     end,
     run = function(args)
       local method = args[1]
-      require('sqmeow.server.install').install({
+      require('sqmeow.install').install({
         method = method ~= '' and method or nil,
         version = args[2],
         callback = function(path)

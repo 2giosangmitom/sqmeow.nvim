@@ -1,7 +1,7 @@
 local MiniTest = require('mini.test')
 local eq = MiniTest.expect.equality
 local helpers = require('tests.ui.helpers')
-local install = require('sqmeow.server.install')
+local install = require('sqmeow.install')
 
 local T = MiniTest.new_set()
 

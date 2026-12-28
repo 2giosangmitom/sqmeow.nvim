@@ -400,7 +400,7 @@ end
 ---@return boolean|nil ok Whether an engine was installed, or nil when a `callback` was given.
 ---@return string|nil err
 function M.install(opts)
-  return require('sqmeow.server.install').install(opts)
+  return require('sqmeow.install').install(opts)
 end
 
 --- Stop the engine. It restarts on the next call that needs it.

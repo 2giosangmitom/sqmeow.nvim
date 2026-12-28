@@ -32,7 +32,7 @@ end
 
 T['move everything that reads them'] = function()
   config.apply({ core = { path = '/srv/sqmeow' } })
-  local install = require('sqmeow.server.install')
+  local install = require('sqmeow.install')
   local file = require('sqmeow.sources.file')
   local editor = require('sqmeow.ui.editor')
   local history = require('sqmeow.server.history')

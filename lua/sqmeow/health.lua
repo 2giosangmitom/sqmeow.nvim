@@ -33,7 +33,7 @@ end
 local function check_engine()
   vim.health.start('engine')
 
-  local install = require('sqmeow.server.install')
+  local install = require('sqmeow.install')
   local rpc = require('sqmeow.rpc.client')
   local path, source = install.resolve()
 

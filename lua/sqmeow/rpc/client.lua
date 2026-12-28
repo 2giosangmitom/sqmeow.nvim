@@ -107,7 +107,7 @@ function M.start()
     return channel
   end
 
-  local install = require('sqmeow.server.install')
+  local install = require('sqmeow.install')
   local config = require('sqmeow.config').get()
 
   local path, source = install.resolve()

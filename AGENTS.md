@@ -22,7 +22,7 @@ mise run test:integration [dialect] [case]
 
 ## Repository map
 
-- `lua/sqmeow/`: Public API in `api/`, engine client and events in `rpc/`, Neovim views in `ui/`, and install, session, and history in `server/`.
+- `lua/sqmeow/`: Public API in `api/`, engine client and events in `rpc/`, Neovim views in `ui/`, install in `install/`, and session and history in `server/`.
 - `crates/sqmeow-core/`: Engine and RPC handlers. `crates/sqmeow-db/`: Shared database types, parsing, and result operations. `crates/sqmeow-adapters/`: Dialect implementations.
 - `tests/ui/`: UI and Lua tests. `tests/integration/`: Connectivity, CRUD, and dialect regressions. Both use `mini.test`. Rust tests are database-free; use `rstest` for multiple inputs. Prefer targeted tests.
 
