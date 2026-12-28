@@ -324,4 +324,100 @@ T['editor keymaps can pick and close result tabs without moving the cursor'] = f
   eq(vim.api.nvim_get_current_win(), result.window())
 end
 
+T['cell operations work after switching back to an already-drawn tab'] = function()
+  render('k1', 'one', { 'a', 1 })
+  render('k2', 'two', { 'bbb', 2 })
+  result.actions.prev_tab()
+  result.actions.next_tab()
+  eq(result.current_tab().key, 'k2')
+  result.open()
+  -- Info row, header, and rule put the first data row on line 4.
+  vim.api.nvim_win_set_cursor(result.window(), { 4, 0 })
+  local cell = assert(result.current_cell())
+  eq(cell.value, 'bbb')
+  eq(result.goto_column(2), true)
+end
+
+T['a late completion for a closed tab does not replace the active tab'] = function()
+  local first = render('k1', 'one', { 'a', 1 })
+  state.call = {
+    call_id = 99,
+    conn_id = 1,
+    state = 'executing',
+    statement = 'select slow',
+    tab_key = 'k2',
+    tab_title = 'two',
+  }
+  result.render(state.call)
+  result.open()
+  result.actions.close_tab()
+  eq(result.current_tab().key, 'k1')
+
+  require('sqmeow.rpc.events').on_call({
+    call_id = 99,
+    conn_id = 1,
+    state = 'done',
+    rows = 1,
+    statement = 'select slow',
+    columns = {
+      { name = 'x', type_name = 'text', class = 'text', numeric = false },
+    },
+  })
+
+  eq(result.current_tab().key, 'k1')
+  eq(result.current_tab().title, 'one')
+  eq(state.call.call_id, first.call_id)
+end
+
+T['reviewing staged changes focuses the tab that owns them'] = function()
+  local first = render('k1', 'one', { 'a', 1 })
+  edit.set({ row = 0 }, 0, 'staged', first.call_id)
+  render('k2', 'two', { 'b', 2 })
+  eq(result.current_tab().key, 'k2')
+
+  local reviewed = nil
+  local original_review = helpers.swap(edit, 'review', function()
+    reviewed = result.current_tab().key
+  end)
+  MiniTest.finally(function()
+    edit.review = original_review
+  end)
+  local original_select = helpers.swap(vim.ui, 'select', function(_, _, on_choice)
+    on_choice('Review them')
+  end)
+  MiniTest.finally(function()
+    vim.ui.select = original_select
+  end)
+
+  result.click_close_tab(1)
+  eq(reviewed, 'k1')
+  eq(result.current_tab().key, 'k1')
+  eq(result.call_id_for_key('k1'), first.call_id)
+end
+
+T['relation tab keys share one format'] = function()
+  eq(result.table_tab_key(1, 'people'), 'table:1:people')
+  eq(result.table_tab_key(1, 'public.people'), 'table:1:public.people')
+end
+
+T['multiple_tabs disabled replaces the result instead of opening a tab'] = function()
+  config.apply({ ui = { result = { multiple_tabs = false, column_icons = false, page_size = 10 } } })
+  local first = render('k1', 'one', { 'a', 1 })
+  local second = render('k2', 'two', { 'b', 2 })
+  eq(result.current_tab().key, nil)
+  eq(result.call_id_for_key('k2'), nil)
+  eq(result.summary_for(first.call_id), nil)
+  eq(state.call.call_id, second.call_id)
+  eq(result.info_row(), false)
+  helpers.absent(winbar(), '1 one')
+
+  result.actions.next_tab()
+  eq(state.call.call_id, second.call_id)
+  eq(result.actions.pick_tab(), false)
+  eq(result.actions.pick_close_tab(), false)
+
+  result.actions.close_tab()
+  eq(result.is_open(), false)
+end
+
 return T

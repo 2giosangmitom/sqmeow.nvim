@@ -451,7 +451,7 @@ function M.reopen(call_id)
   if
     require('sqmeow.ui.edit').settle(function()
       M.reopen(call_id)
-    end, result.call_id_for_call(call_id))
+    end, result.summary_for(call_id) and call_id or nil)
   then
     return
   end

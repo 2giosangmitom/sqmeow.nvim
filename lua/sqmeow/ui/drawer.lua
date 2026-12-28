@@ -1011,17 +1011,15 @@ local function preview(in_editor)
   end
 
   local parts = (node.path and #node.path > 0) and node.path or { node.name or 'table' }
-  local label = table.concat(parts, '.')
+  -- Name the relation as SQL does, without the tree's category segment, so
+  -- the picker lands on the same tab.
+  local label = table.concat(sql_parts(parts), '.')
   local name = node.name or parts[#parts] or 'table'
-  local tab_key = ('table:%d:%s'):format(node.conn_id, label)
+  local tab_key = require('sqmeow.ui.result').table_tab_key(node.conn_id, label)
   if source_buf and vim.api.nvim_buf_is_valid(source_buf) then
     vim.b[source_buf].sqmeow_result_tab_key = tab_key
     vim.b[source_buf].sqmeow_result_tab_title = name
   end
-  if not in_editor and require('sqmeow.ui.result').focus_tab(tab_key) then
-    return
-  end
-
   require('sqmeow.api.connection').use(node.conn_id)
   require('sqmeow.api.query').execute(
     statement,

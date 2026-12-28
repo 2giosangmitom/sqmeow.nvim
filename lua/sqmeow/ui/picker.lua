@@ -224,13 +224,10 @@ local function preview_table(schema, tbl, grid_only)
   end
 
   local label = tbl.schema and (tbl.schema .. '.' .. tbl.relation) or tbl.relation
-  local tab_key = ('table:%s:%s:%s'):format(
-    tostring(schema.conn_id),
-    tostring(tbl.schema or ''),
-    label
-  )
-  if grid_only and require('sqmeow.ui.result').focus_tab(tab_key) then
-    return
+  local tab_key = require('sqmeow.ui.result').table_tab_key(schema.conn_id, label)
+  if source_buf and vim.api.nvim_buf_is_valid(source_buf) then
+    vim.b[source_buf].sqmeow_result_tab_key = tab_key
+    vim.b[source_buf].sqmeow_result_tab_title = tbl.relation
   end
   require('sqmeow.api.connection').use(schema.conn_id)
   require('sqmeow.api.query').execute(statement, {

@@ -82,7 +82,11 @@ function M.settle(continue, call_id)
       require('sqmeow.ui.result').redraw()
       continue()
     elseif choice == 'Review them' then
-      M.review()
+      -- Review the result that owns the staged changes, not whichever is active.
+      local result = require('sqmeow.ui.result')
+      if result.focus_tab_by_call(id) or id == active_id() then
+        M.review()
+      end
     end
   end)
   return true

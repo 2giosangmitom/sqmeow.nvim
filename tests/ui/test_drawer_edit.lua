@@ -442,4 +442,21 @@ T['preserves preview execution, reuse and modified buffers after sharing setup']
   eq(#executions, 3)
 end
 
+T['preview (p) reruns the query on every request'] = function()
+  setup()
+  local executions = {}
+  execute_query = function(statement, opts)
+    table.insert(executions, { statement = statement, opts = opts })
+  end
+  use_connection = function(id)
+    eq(id, 1)
+  end
+  drawer.actions.preview()
+  drawer.actions.preview()
+  eq(#executions, 2)
+  eq(executions[1].opts.tab_key, 'table:1:public.users')
+  eq(executions[2].opts.tab_key, executions[1].opts.tab_key)
+  eq(executions[1].opts.history, false)
+end
+
 return T

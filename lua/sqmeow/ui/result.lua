@@ -54,6 +54,8 @@ local pending_views = {}
 local view_summaries = {}
 --- Page/cursor bookmarks awaiting local filtering after a refresh.
 local resuming_views = {}
+--- Calls this session has rendered, including ones whose tab was closed.
+local seen_calls = {}
 
 --- A view to put on the next result, and the call it is waiting for.
 local carried, pending = nil, nil
@@ -184,9 +186,18 @@ local function find_tab_by_call(id)
   end
 end
 
+--- Whether results keep separate tabs, or each replaces the one on screen.
+---@return boolean
+local function multiple_tabs()
+  return require('sqmeow.config').get().ui.result.multiple_tabs ~= false
+end
+
 ---@return sqmeow.ResultTab
 local function tab_for(summary, opts)
   opts = opts or {}
+  if not multiple_tabs() then
+    return ensure_tab()
+  end
   local key = opts.key or (summary and summary.tab_key)
   local title = opts.title or (summary and summary.tab_title)
   local id = summary and summary.call_id
@@ -446,6 +457,7 @@ end
 --- Forget everything kept by call id, for an engine that numbers its calls from one again.
 function M.forget()
   specs, carried, pending, resume = {}, nil, nil, nil
+  seen_calls = {}
   pending_views = {}
   view_summaries = {}
   resuming_views = {}
@@ -630,6 +642,41 @@ function M.current_tab()
   return { key = current.key, title = current.title }
 end
 
+--- The tab key naming a relation's result, whichever surface opened it.
+---@param conn_id integer
+---@param label string Relation label, `schema.name` or just `name`.
+---@return string
+function M.table_tab_key(conn_id, label)
+  return ('table:%s:%s'):format(conn_id, label)
+end
+
+--- Show a tab that is (or just became) current: render it when its page is
+--- stale or unloaded, else restore its saved view. `M.update_winbar` also
+--- redraws when the shared table still points at another tab's buffer.
+---@param tab sqmeow.ResultTab
+local function show_tab(tab)
+  if tab.needs_render and tab.call then
+    tab.needs_render = nil
+    M.render(tab.call)
+  elseif
+    tab.call
+    and tab.call.state == 'done'
+    and tab.call.columns
+    and #tab.call.columns > 0
+    and tab.loaded ~= tab.call.call_id
+  then
+    M.render(tab.call)
+  else
+    if tab.view and win and vim.api.nvim_win_is_valid(win) then
+      pcall(vim.api.nvim_win_call, win, function()
+        vim.fn.winrestview(tab.view)
+      end)
+    end
+    M.update_winbar(tab.call)
+    update_sticky()
+  end
+end
+
 local function focus_tab_object(tab)
   if not tab then
     return false
@@ -637,26 +684,7 @@ local function focus_tab_object(tab)
   M.open()
   if current ~= tab then
     activate_tab(tab)
-    if tab.needs_render and tab.call then
-      tab.needs_render = nil
-      M.render(tab.call)
-    elseif
-      tab.call
-      and tab.call.state == 'done'
-      and tab.call.columns
-      and #tab.call.columns > 0
-      and tab.loaded ~= tab.call.call_id
-    then
-      M.render(tab.call)
-    else
-      if tab.view and win and vim.api.nvim_win_is_valid(win) then
-        pcall(vim.api.nvim_win_call, win, function()
-          vim.fn.winrestview(tab.view)
-        end)
-      end
-      M.update_winbar(tab.call)
-      update_sticky()
-    end
+    show_tab(tab)
   end
   if win and vim.api.nvim_win_is_valid(win) then
     vim.api.nvim_set_current_win(win)
@@ -679,6 +707,13 @@ function M.summary_for(call_id)
   return tab and tab.call
 end
 
+--- Whether this session has rendered `call_id`, even if its tab is closed.
+---@param call_id integer|nil
+---@return boolean
+function M.seen_call(call_id)
+  return call_id ~= nil and seen_calls[call_id] == true
+end
+
 --- Focus the tab holding `call_id`, if one exists.
 ---@param call_id integer
 ---@return boolean focused
@@ -691,14 +726,6 @@ end
 ---@return integer|nil
 function M.call_id_for_key(key)
   local tab = find_tab(key)
-  return tab and tab.call and tab.call.call_id or nil
-end
-
---- The id of the tab holding `call_id`, if any.
----@param call_id integer
----@return integer|nil
-function M.call_id_for_call(call_id)
-  local tab = find_tab_by_call(call_id)
   return tab and tab.call and tab.call.call_id or nil
 end
 
@@ -721,7 +748,7 @@ end
 --- Move to the next or previous result tab.
 ---@param step integer
 function M.switch_tab(step)
-  if #tabs < 2 then
+  if not multiple_tabs() or #tabs < 2 then
     return
   end
   local at = 1
@@ -1095,7 +1122,7 @@ local function draw(summary)
   end
 
   local old_info = tab.info_line
-  local want_info = #tabs >= 2
+  local want_info = multiple_tabs() and #tabs >= 2
   local top = want_info and 1 or 0
   local shown = win and vim.api.nvim_win_is_valid(win) and utils.shows(win, handle)
   local saved_view, saved_cursor
@@ -1563,6 +1590,9 @@ function M.render(summary)
   summary = summary or require('sqmeow.core.state').call
   local tab = tab_for(summary)
   local id = summary and summary.call_id
+  if id then
+    seen_calls[id] = true
+  end
   local old_id = tab.call and tab.call.call_id
 
   if id and old_id and old_id ~= id then
@@ -2516,27 +2546,7 @@ local function close_tab_now(tab)
     pcall(vim.api.nvim_buf_delete, tab.buf, { force = true })
   end
   if was_current and current then
-    local t = current
-    if t.needs_render and t.call then
-      t.needs_render = nil
-      M.render(t.call)
-    elseif
-      t.call
-      and t.call.state == 'done'
-      and t.call.columns
-      and #t.call.columns > 0
-      and t.loaded ~= t.call.call_id
-    then
-      M.render(t.call)
-    else
-      if t.view and win and vim.api.nvim_win_is_valid(win) then
-        pcall(vim.api.nvim_win_call, win, function()
-          vim.fn.winrestview(t.view)
-        end)
-      end
-      M.update_winbar(t.call)
-      update_sticky()
-    end
+    show_tab(current)
     if origin == win and win and vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_set_current_win(win)
     end
@@ -2560,6 +2570,10 @@ local function request_close_tab(tab)
 end
 
 function M.actions.close_tab()
+  if not multiple_tabs() then
+    M.close()
+    return
+  end
   request_close_tab(current)
 end
 
@@ -2573,7 +2587,7 @@ end
 ---@param action 'switch'|'close'
 ---@return boolean
 local function pick_tab(action)
-  if pick_action then
+  if not multiple_tabs() or pick_action then
     return false
   end
   if not (current and utils.shows(win, current.buf)) then
@@ -2924,8 +2938,32 @@ local function close_at_mouse()
   return nil
 end
 
+--- Run the `<MouseMove>` mapping this plugin's hover displaced, if any.
+local function delegate_prev_move()
+  local prev = hover_prev_map
+  if not prev then
+    return
+  end
+  if type(prev.callback) == 'function' then
+    prev.callback()
+  elseif type(prev.rhs) == 'string' and not prev.rhs:find('MouseMove', 1, true) then
+    local keys = prev.rhs
+    if prev.expr == 1 then
+      local ok, evaluated = pcall(vim.api.nvim_eval, keys)
+      if not ok or type(evaluated) ~= 'string' then
+        return
+      end
+      keys = evaluated
+    end
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), 'n', false)
+  end
+end
+
 local function on_mouse_move()
   local index = close_at_mouse()
+  if index == nil then
+    delegate_prev_move()
+  end
   if index == hover_close then
     return
   end
@@ -3113,8 +3151,10 @@ function M.update_winbar(summary)
   end
 
   local cfg_mod = require('sqmeow.config')
-  local multi = #tabs >= 2 or pick_action ~= nil
-  if current.has_grid and current.info_line ~= multi then
+  local multi = multiple_tabs() and (#tabs >= 2 or pick_action ~= nil)
+  -- Redraw when the info row toggles, or when the shared table still points
+  -- at another tab's buffer (cell operations would silently miss this tab).
+  if current.has_grid and (current.info_line ~= multi or not tbl or tbl.bufnr ~= current.buf) then
     draw(active)
   end
   if multi then

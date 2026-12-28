@@ -141,10 +141,14 @@ function M.on_call(payload)
 
   if owner and not matches_active then
     result.update_call(merged)
-  else
+  elseif owner or matches_active or not result.seen_call(payload.call_id) then
+    -- A never-seen call comes straight from the engine (e.g. a refreshed
+    -- view) and takes over the current tab, as before.
     state.call = merged
     result.render(merged)
   end
+  -- Seen but tab-less (its tab was closed while it ran): record it below
+  -- without letting it replace the tab on screen.
 
   if payload.state ~= 'executing' then
     state.record_call(merged)
