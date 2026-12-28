@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.6.0](https://github.com/2giosangmitom/sqmeow.nvim/compare/v3.5.0...v3.6.0) (2026-12-28)
+
+
+### Features
+
+* **ui:** add multiple result tabs ([#166](https://github.com/2giosangmitom/sqmeow.nvim/issues/166)) ([3a63446](https://github.com/2giosangmitom/sqmeow.nvim/commit/3a6344691d85e7d5cd96766bfd70d17b16830a85))
+
+
+### Refactoring
+
+* **install:** split monolith into modules ([59e28ea](https://github.com/2giosangmitom/sqmeow.nvim/commit/59e28ea3ab7c0dae783b4e3283c31aa02410a65e))
+
 ## [3.5.0](https://github.com/2giosangmitom/sqmeow.nvim/compare/v3.4.0...v3.5.0) (2026-12-14)
 
 
