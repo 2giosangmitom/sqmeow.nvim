@@ -2,11 +2,12 @@ amends "hk:/Config.pkl"
 import "hk:/Builtins.pkl"
 
 steps {
-  ["lint-rust"] = Builtins.cargo_clippy
-  ["stylecheck-rust"] = Builtins.cargo_fmt
-  ["typecheck-lua"] {
+  ["clippy"] = Builtins.cargo_clippy
+  ["cargo fmt"] = Builtins.cargo_fmt
+  ["lua-language-server"] {
     glob = "*.lua"
     check = "lua-language-server --check {{ files }}"
   }
-  ["stylecheck-lua"] = Builtins.stylua
+  ["stylua"] = Builtins.stylua
+  ["oxfmt"] = Builtins.oxfmt
 }

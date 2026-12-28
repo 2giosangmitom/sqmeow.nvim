@@ -5,6 +5,7 @@ goreleaser = "latest"
 hk = "latest"
 lua-language-server = "latest"
 neovim = "0.13"
+oxfmt = "latest"
 rust = { version = "stable", targets = [
   "x86_64-unknown-linux-musl",
   "aarch64-unknown-linux-musl",
@@ -19,12 +20,3 @@ zig = "latest"
 [tasks.typecheck-lua]
 env = { VIMRUNTIME = "{{ exec(command='nvim --headless --clean -c \"lua vim.print(vim.env.VIMRUNTIME)\" -c \":q\"') }}" }
 run = "lua-language-server --check ."
-
-[tasks.stylecheck-lua]
-run = "stylua --check ."
-
-[tasks.lint-rust]
-run = "cargo clippy"
-
-[tasks.stylecheck-rust]
-run = "cargo fmt --check"
