@@ -25,6 +25,8 @@ M.defaults = {
     result = {
       height = 16,
       page_size = 100,
+      -- Keep each result in its own tab. False replaces the result on screen.
+      multiple_tabs = true,
       max_column_width = 48,
       -- Show type and key icons in column headers.
       column_icons = true,

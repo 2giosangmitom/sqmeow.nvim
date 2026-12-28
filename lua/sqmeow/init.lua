@@ -59,6 +59,7 @@
 ---   :Sqmeow toggle              Show or hide drawer and result windows.
 ---   :Sqmeow drawer              Open the drawer.
 ---   :Sqmeow open / close        Show or hide the result window.
+---   :Sqmeow close_editor        Close the temporary editor and return to its buffer.
 ---   :Sqmeow float               Toggle result between split and float.
 ---   :Sqmeow diagram [tbl] [hops]
 ---                               Open schema or table ER diagram.

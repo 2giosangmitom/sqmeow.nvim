@@ -75,10 +75,11 @@ function M.result_lines()
   return vim.api.nvim_buf_get_lines(require('sqmeow.ui.result').buffer(), 0, -1, false)
 end
 
---- The data rows, with the header dropped.
+--- The data rows, with the info row (when present), header, and rule dropped.
 ---@return string[]
 function M.result_rows()
-  return vim.list_slice(M.result_lines(), 3)
+  local start = require('sqmeow.ui.result').info_row() and 4 or 3
+  return vim.list_slice(M.result_lines(), start)
 end
 
 --- Fail unless `haystack` holds `needle` as plain text.

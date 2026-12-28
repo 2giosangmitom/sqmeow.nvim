@@ -77,6 +77,14 @@ M.subcommands = {
       require('sqmeow.api.view').close()
     end,
   },
+  close_editor = {
+    desc = 'Close the temporary editor and return to the previous buffer',
+    run = function()
+      if not require('sqmeow.api.view').close_editor() then
+        notify('the current buffer is not a temporary editor')
+      end
+    end,
+  },
   log = {
     desc = 'Reopen a query result, or use `clear` to erase history',
     run = function(args)

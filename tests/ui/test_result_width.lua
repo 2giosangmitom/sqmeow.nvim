@@ -50,7 +50,8 @@ local function render(rows, nulls)
 end
 
 local function header_width()
-  return vim.api.nvim_strwidth(helpers.result_lines()[1])
+  local line = helpers.result_lines()[result.info_row() and 2 or 1]
+  return vim.api.nvim_strwidth(line)
 end
 
 T['Neovim measures wide characters and combining accents rather than bytes'] = function()

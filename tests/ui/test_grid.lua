@@ -34,6 +34,7 @@ local T = MiniTest.new_set({
     post_case = function()
       edit.reset()
       result.close()
+      result.forget()
     end,
     post_once = function()
       require('sqmeow.api.connection').disconnect()
@@ -446,7 +447,7 @@ T['restored MongoDB history uses SQL filters and sorts without a connection'] = 
   end)
   eq(state.call.call_id, restored)
   eq(rpc.request('rows', { call_id = restored, offset = 0, limit = 10 }).indices, { 0 })
-  vim.api.nvim_win_set_cursor(win, { 3, 0 })
+  vim.api.nvim_win_set_cursor(win, { result.info_row() and 4 or 3, 0 })
   result.goto_column(2)
   result.actions.filter_cell()
   wait('a MongoDB cell should add a SQL condition', function()

@@ -95,6 +95,8 @@ function M.reopen(entry)
     connection = entry.connection,
     dialect = entry.dialect,
     ran_at = entry.at,
+    tab_key = entry.call_id and ('call:' .. entry.call_id)
+      or ('log:' .. tostring(entry.at) .. ':' .. tostring(entry.statement)),
   }
   result.render(state.call)
 end
