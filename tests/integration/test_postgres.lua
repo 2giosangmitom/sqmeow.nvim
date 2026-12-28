@@ -44,6 +44,25 @@ T['connects and reports its dialect'] = function()
   eq(ctx.connection.dialect, 'postgres')
 end
 
+T['refuses grid edits inside an open transaction'] = function()
+  db.run('create temporary table sqmeow_open_apply (id int primary key, v text)')
+  db.run("insert into sqmeow_open_apply values (1, 'a')")
+  local ok, err = pcall(function()
+    db.run('begin')
+    db.run("insert into sqmeow_open_apply values (2, 'mine')")
+    local update = { "update sqmeow_open_apply set v = 'grid' where id = 1" }
+    contains(db.apply(update).error, 'finish the current transaction')
+    db.query('select 1 / 0')
+    contains(db.apply(update).error, 'finish the current transaction')
+    db.run('rollback')
+    eq(db.run('select id, v from sqmeow_open_apply order by id').rows, { { 1, 'a' } })
+    eq(db.apply(update).error, nil)
+  end)
+  db.query('rollback')
+  db.run('drop table sqmeow_open_apply')
+  assert(ok, err)
+end
+
 T['refuses a server that is not there'] = function()
   refused_by_driver(db.connect('postgres://nobody@127.0.0.1:1/none', { keep = false }))
 end

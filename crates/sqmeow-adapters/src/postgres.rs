@@ -865,6 +865,33 @@ impl Adapter for PostgresAdapter {
         let mut in_flight = self.pool.in_flight();
         self.rearm().await?;
         let client = self.pool.client().await?;
+        // Inside a user's transaction, BEGIN only warns, and the COMMIT below would commit their work.
+        let open = match client
+            .simple_query("select now() <> statement_timestamp()")
+            .await
+        {
+            Ok(messages) => messages.iter().any(|message| {
+                matches!(message, tokio_postgres::SimpleQueryMessage::Row(row) if row.get(0) == Some("t"))
+            }),
+            Err(error)
+                if error.code()
+                    == Some(&tokio_postgres::error::SqlState::IN_FAILED_SQL_TRANSACTION) =>
+            {
+                true
+            }
+            Err(error) => {
+                if error.as_db_error().is_some() && self.protocol_drained().await {
+                    in_flight.complete();
+                }
+                return Err(native::driver(error));
+            }
+        };
+        if open {
+            in_flight.complete();
+            return Err(Error::driver(
+                "finish the current transaction before applying grid edits",
+            ));
+        }
         client
             .batch_execute("BEGIN")
             .await
